@@ -1,0 +1,78 @@
+"""Integration fixtures: one real Postgres 16 container per test session.
+
+Isolation strategy: every test creates its own accounts and payment ids
+(fresh UUIDs) and only asserts on those, so tests never see each other's data.
+We deliberately do NOT wrap each test in a rolled-back transaction: the
+sum-to-zero rule is a deferred trigger that only runs on a real COMMIT, and the
+ledger is append-only, so rollback-based isolation would silently skip the very
+behaviour we need to prove.
+"""
+
+import uuid
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from alembic import command
+from alembic.config import Config
+from fastapi.testclient import TestClient
+from sqlalchemy import Engine, create_engine, insert
+from testcontainers.community.postgres import PostgresContainer
+
+from ledger.config import Settings
+from ledger.main import create_app
+from ledger.models import LedgerEntry
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """Mark everything under tests/integration as `integration`."""
+    here = Path(__file__).parent
+    for item in items:
+        if here in item.path.parents:
+            item.add_marker(pytest.mark.integration)
+
+
+@pytest.fixture(scope="session")
+def database_url() -> Iterator[str]:
+    with PostgresContainer("postgres:16-alpine", driver="psycopg") as pg:
+        url = pg.get_connection_url()
+        # Build the schema with the real migrations, exactly as production does.
+        cfg = Config(str(REPO_ROOT / "alembic.ini"))
+        cfg.set_main_option("script_location", str(REPO_ROOT / "alembic"))
+        cfg.set_main_option("sqlalchemy.url", url)
+        command.upgrade(cfg, "head")
+        yield url
+
+
+@pytest.fixture(scope="session")
+def engine(database_url: str) -> Iterator[Engine]:
+    eng = create_engine(database_url)
+    yield eng
+    eng.dispose()
+
+
+@pytest.fixture
+def client(database_url: str) -> Iterator[TestClient]:
+    app = create_app(Settings(database_url=database_url))
+    with TestClient(app) as c:  # `with` runs the lifespan (engine setup/teardown)
+        yield c
+
+
+def create_account(client: TestClient, owner_type: str = "customer") -> uuid.UUID:
+    resp = client.post("/v1/accounts", json={"owner_type": owner_type})
+    assert resp.status_code == 201, resp.text
+    return uuid.UUID(resp.json()["id"])
+
+
+def post_entries(engine: Engine, payment_id: uuid.UUID, legs: list[tuple[uuid.UUID, int]]) -> None:
+    """Insert ledger legs for one payment in one committed transaction."""
+    with engine.begin() as conn:
+        conn.execute(
+            insert(LedgerEntry),
+            [
+                {"payment_id": payment_id, "account_id": acct, "amount_paise": amt}
+                for acct, amt in legs
+            ],
+        )
