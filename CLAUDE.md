@@ -1,0 +1,74 @@
+# CLAUDE.md: payment-ledger
+
+A payments API that must never double-charge or lose money, and proves it with
+tests. Portfolio + learning project for a 3rd-year CS student: **explain
+decisions as you go**. Design: `docs/design.md`; decisions: `docs/decisions/`.
+
+## How to work in this repo
+- Start with a numbered plan and **wait for approval** before writing code.
+- Do **one step at a time**. After each step:
+  (a) 3–5 bullets on what you did and why,
+  (b) a command to verify it,
+  (c) a Conventional Commit message (e.g. `feat(db): ...`),
+  (d) stop and wait for "next".
+- If something fails, explain the **root cause** before fixing it.
+- When asked "why", answer at interview level: short, concrete, with the trade-off.
+- **Never `git push`**, and never run anything destructive (`docker compose down -v`,
+  dropping data, force operations) without asking. The user commits and pushes.
+- Docs claim only what the code guarantees **today**; mark the rest "planned".
+
+## Stack (do not swap)
+Python 3.12 · FastAPI · Pydantic v2 · PostgreSQL 16 (Docker Compose) ·
+SQLAlchemy 2.1 (typed `Mapped[...]`, sync, psycopg 3) · Alembic · uv · ruff ·
+mypy --strict · pytest · Testcontainers · Hypothesis · GitHub Actions.
+Later weeks only: Redis rate limiting, k6, Prometheus/Grafana, deploy.
+
+## Non-negotiable rules
+- **Money is integer paise**: `BIGINT` columns named `*_paise`, `int` in Python,
+  integer in JSON. Never floats. Convert DB `NUMERIC`/`Decimal` results with
+  `ledger.services.balance.to_paise`. Amount inputs must use strict ints (reject `100.0`).
+- **Double-entry**: entries for each `payment_id` sum to 0. Enforced by the
+  deferred constraint trigger in migration `0002` (SQLSTATE `23514` at COMMIT).
+- **Ledger is append-only**: no UPDATE/DELETE/TRUNCATE (trigger, SQLSTATE `23001`).
+  Fix mistakes with reversing entries.
+- **Balances are derived** (`SUM` of entries), never stored.
+- **One transaction per request**, committed inside the handler/service via
+  `with session.begin():` *before* the response is built. Never commit in a
+  dependency's teardown: a 2xx must never be sent for something that failed to commit.
+- **No secrets in the repo**: config comes from env / `.env` (gitignored);
+  keep `.env.example` up to date when adding settings.
+- Type hints everywhere; `ruff` and `mypy --strict` must pass (incl. `tests/`, `alembic/`).
+- **Every feature ships with tests.** Integration tests use real Postgres via
+  Testcontainers: never SQLite, never DB mocks.
+
+## Layout
+- `src/ledger/api/`: routers + Pydantic schemas (`extra="forbid"` on inputs). HTTP only.
+- `src/ledger/services/`: business logic; takes a `Session`, knows nothing about HTTP.
+- `src/ledger/models/`: SQLAlchemy models; import new models in `models/__init__.py`.
+- `src/ledger/db/session.py`: engine, session factory, `get_session` dependency.
+- `src/ledger/main.py`: `create_app(settings)` factory (run with `--factory`).
+- `alembic/versions/`: hand-written migrations, ids `0001`, `0002`, ... (`--rev-id`).
+- `tests/unit/` (no DB), `tests/integration/` (auto-marked `integration`).
+
+## Commands
+```
+make setup | up | down | migrate | run
+make test | test-unit | lint | fmt | typecheck | check   # check = what CI runs
+uv run alembic revision --rev-id 0003 -m "..."           # then write it by hand
+uv run alembic check                                     # models vs DB drift must be empty
+```
+
+## Conventions and gotchas
+- Enum-like columns: `VARCHAR` + CHECK (`Enum(..., native_enum=False,
+  create_constraint=True)`), not native Postgres ENUMs.
+- Constraint names come from the naming convention in `models/base.py`; use
+  `op.f(...)` in migrations.
+- IDs: UUID with `server_default=gen_random_uuid()`; timestamps `TIMESTAMPTZ` `now()`.
+- `ledger_entries.payment_id` is NOT NULL with **no FK yet**; Week 2 adds the FK
+  to `payments` (reset dev DB first).
+- Test isolation = **fresh UUIDs per test**, not rollback (the deferred trigger
+  only fires on real COMMIT; the ledger can't be deleted from).
+- pytest runs with `filterwarnings = error`: fix deprecations, don't silence them.
+  (Example: `TestClient` needs `httpx2`, not `httpx`.)
+- Testcontainers import: `testcontainers.community.postgres`.
+- CI uses `uv sync --locked`: commit `uv.lock` with any dependency change.
