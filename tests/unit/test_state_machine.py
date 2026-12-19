@@ -51,7 +51,7 @@ def test_forbidden_moves_raise(current: PaymentStatus, action: PaymentAction) ->
         transition(current, action)
     assert exc_info.value.current is current
     assert exc_info.value.action is action
-    assert str(exc_info.value) == f"cannot {action.value} a payment that is {current.value}"
+    assert str(exc_info.value) == f"cannot {action.verb} a payment that is {current.value}"
 
 
 def test_new_payments_start_authorized() -> None:
@@ -72,3 +72,8 @@ def test_status_values_match_db_check() -> None:
         "refunded",
         "voided",
     ]
+
+
+def test_every_action_has_a_verb() -> None:
+    assert A.REFUND_FULL.verb == "fully refund"
+    assert all(action.verb for action in PaymentAction)

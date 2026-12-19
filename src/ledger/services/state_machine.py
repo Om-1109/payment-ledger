@@ -39,6 +39,21 @@ class PaymentAction(enum.StrEnum):
     REFUND_PARTIAL = "refund_partial"
     REFUND_FULL = "refund_full"
 
+    @property
+    def verb(self) -> str:
+        """Human wording for error messages ("cannot fully refund a ...")."""
+        return _VERBS[self]
+
+
+_VERBS: Mapping[PaymentAction, str] = MappingProxyType(
+    {
+        PaymentAction.CAPTURE: "capture",
+        PaymentAction.VOID: "void",
+        PaymentAction.REFUND_PARTIAL: "partially refund",
+        PaymentAction.REFUND_FULL: "fully refund",
+    }
+)
+
 
 INITIAL_STATUS = PaymentStatus.AUTHORIZED
 
@@ -66,7 +81,7 @@ class InvalidTransition(Conflict):
     def __init__(self, current: PaymentStatus, action: PaymentAction) -> None:
         self.current = current
         self.action = action
-        super().__init__(f"cannot {action.value} a payment that is {current.value}")
+        super().__init__(f"cannot {action.verb} a payment that is {current.value}")
 
 
 def transition(current: PaymentStatus, action: PaymentAction) -> PaymentStatus:

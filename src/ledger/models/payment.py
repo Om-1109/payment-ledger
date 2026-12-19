@@ -32,6 +32,10 @@ class Payment(Base):
         CheckConstraint("merchant_id <> customer_id", name="merchant_ne_customer"),
         CheckConstraint(STATUS_MATCHES_REFUNDED, name="status_matches_refunded"),
     )
+    # Fetch server-set columns (created_at, updated_at) via RETURNING on the same
+    # INSERT/UPDATE, instead of lazily re-SELECTing them after COMMIT.
+    # (RUF012: SQLAlchemy reads this dict once at class creation; it is never mutated.)
+    __mapper_args__ = {"eager_defaults": True}  # noqa: RUF012
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, server_default=func.gen_random_uuid())
     merchant_id: Mapped[uuid.UUID] = mapped_column(
