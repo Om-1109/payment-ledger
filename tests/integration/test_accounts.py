@@ -5,8 +5,8 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, select
 
-from ledger.models import Account
-from tests.integration.conftest import create_account, post_entries
+from ledger.models import Account, EntryKind
+from tests.integration.conftest import create_account, insert_payment, post_entries
 
 
 class TestCreateAccount:
@@ -51,8 +51,9 @@ class TestBalance:
         customer = create_account(client, "customer")
         merchant = create_account(client, "merchant")
         # Customer pays 1299.99 INR, then gets a 300.00 INR partial refund.
-        post_entries(engine, uuid.uuid4(), [(customer, -129_999), (merchant, 129_999)])
-        post_entries(engine, uuid.uuid4(), [(merchant, -30_000), (customer, 30_000)])
+        payment = insert_payment(engine, merchant, customer, 129_999)
+        post_entries(engine, payment, [(customer, -129_999), (merchant, 129_999)])
+        post_entries(engine, payment, [(merchant, -30_000), (customer, 30_000)], EntryKind.REFUND)
 
         cust = client.get(f"/v1/accounts/{customer}/balance").json()
         merch = client.get(f"/v1/accounts/{merchant}/balance").json()

@@ -21,7 +21,8 @@ from testcontainers.community.postgres import PostgresContainer
 
 from ledger.config import Settings
 from ledger.main import create_app
-from ledger.models import LedgerEntry
+from ledger.models import EntryKind, LedgerEntry, Payment
+from ledger.services.state_machine import PaymentStatus
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -66,13 +67,42 @@ def create_account(client: TestClient, owner_type: str = "customer") -> uuid.UUI
     return uuid.UUID(resp.json()["id"])
 
 
-def post_entries(engine: Engine, payment_id: uuid.UUID, legs: list[tuple[uuid.UUID, int]]) -> None:
+def insert_payment(
+    engine: Engine,
+    merchant_id: uuid.UUID,
+    customer_id: uuid.UUID,
+    amount_paise: int = 10_000,
+    status: PaymentStatus = PaymentStatus.CAPTURED,
+    refunded_paise: int = 0,
+) -> uuid.UUID:
+    """Insert a payments row directly (bypassing the API) and return its id."""
+    with engine.begin() as conn:
+        payment_id: uuid.UUID = conn.execute(
+            insert(Payment)
+            .values(
+                merchant_id=merchant_id,
+                customer_id=customer_id,
+                amount_paise=amount_paise,
+                status=status,
+                refunded_paise=refunded_paise,
+            )
+            .returning(Payment.id)
+        ).scalar_one()
+    return payment_id
+
+
+def post_entries(
+    engine: Engine,
+    payment_id: uuid.UUID,
+    legs: list[tuple[uuid.UUID, int]],
+    kind: EntryKind = EntryKind.CAPTURE,
+) -> None:
     """Insert ledger legs for one payment in one committed transaction."""
     with engine.begin() as conn:
         conn.execute(
             insert(LedgerEntry),
             [
-                {"payment_id": payment_id, "account_id": acct, "amount_paise": amt}
+                {"payment_id": payment_id, "account_id": acct, "amount_paise": amt, "kind": kind}
                 for acct, amt in legs
             ],
         )

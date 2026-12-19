@@ -20,9 +20,9 @@ from sqlalchemy.orm import Session
 from ledger.config import Settings
 from ledger.db.session import get_session
 from ledger.main import create_app
-from ledger.models import LedgerEntry
+from ledger.models import EntryKind, LedgerEntry
 from ledger.services.state_machine import PaymentAction, PaymentStatus, transition
-from tests.integration.conftest import create_account
+from tests.integration.conftest import create_account, insert_payment
 
 SessionDep = Annotated[Session, Depends(get_session)]
 
@@ -38,7 +38,14 @@ def _add_test_routes(app: FastAPI) -> None:
         payment_id: uuid.UUID, account_id: uuid.UUID, session: SessionDep
     ) -> dict[str, str]:
         with session.begin():  # COMMIT happens here, inside the handler
-            session.add(LedgerEntry(payment_id=payment_id, account_id=account_id, amount_paise=100))
+            session.add(
+                LedgerEntry(
+                    payment_id=payment_id,
+                    account_id=account_id,
+                    amount_paise=100,
+                    kind=EntryKind.CAPTURE,
+                )
+            )
         return {"status": "created"}  # must never be reached
 
     @app.post("/_test/invalid-transition")
@@ -62,7 +69,7 @@ def test_failed_commit_returns_clean_500_and_saves_nothing(
     test_client: TestClient, engine: Engine
 ) -> None:
     account = create_account(test_client)
-    payment_id = uuid.uuid4()
+    payment_id = insert_payment(engine, create_account(test_client, "merchant"), account)
 
     resp = test_client.post(f"/_test/unbalanced/{payment_id}/{account}")
 

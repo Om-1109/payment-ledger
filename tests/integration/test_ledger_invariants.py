@@ -1,14 +1,12 @@
 """The database itself must refuse unbalanced or edited ledger data."""
 
-import uuid
-
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, insert, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from ledger.models import LedgerEntry
-from tests.integration.conftest import create_account, post_entries
+from tests.integration.conftest import create_account, insert_payment, post_entries
 
 CHECK_VIOLATION = "23514"
 RESTRICT_VIOLATION = "23001"
@@ -20,13 +18,13 @@ def sqlstate(exc: DBAPIError) -> str | None:
 
 def test_unbalanced_entries_fail_at_commit(client: TestClient, engine: Engine) -> None:
     acct = create_account(client)
-    payment_id = uuid.uuid4()
+    payment_id = insert_payment(engine, create_account(client, "merchant"), acct)
 
     with engine.connect() as conn:
         # The INSERT itself succeeds: the check is deferred...
         conn.execute(
             insert(LedgerEntry),
-            {"payment_id": payment_id, "account_id": acct, "amount_paise": -500},
+            {"payment_id": payment_id, "account_id": acct, "amount_paise": -500, "kind": "capture"},
         )
         # ...until COMMIT, which must fail.
         with pytest.raises(IntegrityError) as exc_info:
@@ -39,14 +37,16 @@ def test_unbalanced_entries_fail_at_commit(client: TestClient, engine: Engine) -
 
 def test_balanced_legs_inserted_separately_commit(client: TestClient, engine: Engine) -> None:
     a, b = create_account(client), create_account(client, "merchant")
-    payment_id = uuid.uuid4()
+    payment_id = insert_payment(engine, b, a)
 
     with engine.begin() as conn:  # one transaction, two statements
         conn.execute(
-            insert(LedgerEntry), {"payment_id": payment_id, "account_id": a, "amount_paise": -700}
+            insert(LedgerEntry),
+            {"payment_id": payment_id, "account_id": a, "amount_paise": -700, "kind": "capture"},
         )
         conn.execute(
-            insert(LedgerEntry), {"payment_id": payment_id, "account_id": b, "amount_paise": 700}
+            insert(LedgerEntry),
+            {"payment_id": payment_id, "account_id": b, "amount_paise": 700, "kind": "capture"},
         )
 
     assert client.get(f"/v1/accounts/{b}/balance").json()["balance_paise"] == 700
@@ -62,7 +62,7 @@ def test_balanced_legs_inserted_separately_commit(client: TestClient, engine: En
 )
 def test_ledger_is_append_only(client: TestClient, engine: Engine, statement: str) -> None:
     a, b = create_account(client), create_account(client, "merchant")
-    payment_id = uuid.uuid4()
+    payment_id = insert_payment(engine, b, a)
     post_entries(engine, payment_id, [(a, -100), (b, 100)])
 
     with pytest.raises(IntegrityError) as exc_info, engine.begin() as conn:
