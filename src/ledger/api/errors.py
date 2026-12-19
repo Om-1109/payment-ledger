@@ -19,6 +19,7 @@ Why this matters for a payments API:
 
 import logging
 from dataclasses import dataclass
+from typing import Any
 
 from fastapi import FastAPI, Request, status
 from fastapi.encoders import jsonable_encoder
@@ -95,6 +96,14 @@ def domain_status(exc: DomainError) -> int:
     return status.HTTP_500_INTERNAL_SERVER_ERROR
 
 
+def domain_error_spec(exc: DomainError) -> ErrorSpec:
+    return ErrorSpec(domain_status(exc), exc.code, exc.message)
+
+
+def error_body(spec: ErrorSpec) -> dict[str, Any]:
+    return {"error": {"code": spec.code, "message": spec.message}}
+
+
 def error_response(spec: ErrorSpec, details: object = None) -> JSONResponse:
     body: dict[str, object] = {"code": spec.code, "message": spec.message}
     if details is not None:
@@ -109,7 +118,7 @@ _HTTP_CODES = {404: "not_found", 405: "method_not_allowed", 422: "validation_err
 def install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(DomainError)
     async def on_domain_error(_: Request, exc: DomainError) -> JSONResponse:
-        return error_response(ErrorSpec(domain_status(exc), exc.code, exc.message))
+        return error_response(domain_error_spec(exc))
 
     @app.exception_handler(DBAPIError)
     async def on_db_error(request: Request, exc: DBAPIError) -> JSONResponse:
