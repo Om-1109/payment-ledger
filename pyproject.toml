@@ -5,6 +5,8 @@ description = "A double-entry payments API that never double-charges."
 authors = [
     { name = "Om Tekriwal", email = "omtekriwal90@gmail.com" }
 ]
+readme = "README.md"
+license = "MIT"
 requires-python = ">=3.12"
 dependencies = [
     "alembic>=1.20.1",
