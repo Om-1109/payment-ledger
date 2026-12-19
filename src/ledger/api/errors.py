@@ -31,8 +31,9 @@ from ledger.services.errors import Conflict, DomainError, NotFound, Unprocessabl
 
 logger = logging.getLogger(__name__)
 
-# Raised by the deferred trigger in migration 0002 (RAISE ... USING CONSTRAINT).
+# Raised by deferred triggers (RAISE ... USING CONSTRAINT): 0002 and 0004.
 LEDGER_BALANCED_CONSTRAINT = "ledger_entries_payment_balanced"
+IDEMPOTENCY_STORED_CONSTRAINT = "idempotency_keys_response_stored"
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,9 +53,13 @@ def classify_db_error(sqlstate: str | None, constraint_name: str | None) -> Erro
         case "23514" if constraint_name == LEDGER_BALANCED_CONSTRAINT:
             # Unbalanced ledger = our bug, not the client's. 500, but named.
             return ErrorSpec(500, "ledger_invariant_violated", "ledger entries did not balance")
+        case "23514" if constraint_name == IDEMPOTENCY_STORED_CONSTRAINT:
+            # A key committed without its response: our bug.
+            return ErrorSpec(500, "idempotency_invariant_violated", "response was not stored")
         case "23001":
-            # Something tried to UPDATE/DELETE the append-only ledger or audit log: a bug.
-            return ErrorSpec(500, "ledger_invariant_violated", "append-only table was modified")
+            # UPDATE/DELETE of the ledger or audit log, or overwriting a stored
+            # idempotent response: always a bug.
+            return ErrorSpec(500, "immutable_record_modified", "an immutable record was modified")
         case "23514":
             # A CHECK (e.g. refunded_paise <= amount_paise) caught a state the
             # service should have rejected first, most likely a lost race.

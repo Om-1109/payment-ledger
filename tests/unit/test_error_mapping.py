@@ -2,7 +2,12 @@
 
 import pytest
 
-from ledger.api.errors import LEDGER_BALANCED_CONSTRAINT, classify_db_error, domain_status
+from ledger.api.errors import (
+    IDEMPOTENCY_STORED_CONSTRAINT,
+    LEDGER_BALANCED_CONSTRAINT,
+    classify_db_error,
+    domain_status,
+)
 from ledger.services.errors import Conflict, DomainError, NotFound, Unprocessable
 from ledger.services.state_machine import InvalidTransition, PaymentAction, PaymentStatus
 
@@ -12,7 +17,8 @@ from ledger.services.state_machine import InvalidTransition, PaymentAction, Paym
     [
         ("23514", LEDGER_BALANCED_CONSTRAINT, 500, "ledger_invariant_violated"),
         ("23514", "ck_payments_refunded_lte_amount", 409, "constraint_violation"),
-        ("23001", None, 500, "ledger_invariant_violated"),
+        ("23514", IDEMPOTENCY_STORED_CONSTRAINT, 500, "idempotency_invariant_violated"),
+        ("23001", None, 500, "immutable_record_modified"),
         ("23505", "uq_idempotency_keys_merchant_id", 409, "duplicate"),
         ("23503", "fk_payments_merchant_id_accounts", 422, "invalid_reference"),
         ("40P01", None, 409, "concurrency_conflict"),
