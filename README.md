@@ -1,8 +1,9 @@
 # payment-ledger
 
-> 🚧 **Work in progress (Week 1).** Only accounts, the ledger and balances exist
-> so far. Payments, idempotency keys and the "never double-charge" guarantee are
-> **not built yet**; see [docs/design.md](docs/design.md) §9 for what's next.
+> 🚧 **Work in progress (end of Week 2).** Payments, the state machine,
+> idempotency keys and row locking are built and tested against real
+> concurrency. Authentication is **not** built yet (Week 3): `merchant_id` is
+> sent in the request. See [docs/design.md](docs/design.md) §12 for what's next.
 
 A REST API for merchants to authorise, capture, refund and void card-style
 payments, designed so it can never double-charge a customer or lose money,
@@ -28,8 +29,23 @@ Try it:
 
 ```bash
 curl -s localhost:8000/health
-curl -s -X POST localhost:8000/v1/accounts -H 'content-type: application/json' -d '{"owner_type":"customer"}'
-curl -s localhost:8000/v1/accounts/<id-from-above>/balance
+id() { python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])'; }  # read "id" from JSON
+
+M=$(curl -s -X POST localhost:8000/v1/accounts -H 'content-type: application/json' -d '{"owner_type":"merchant"}' | id)
+C=$(curl -s -X POST localhost:8000/v1/accounts -H 'content-type: application/json' -d '{"owner_type":"customer"}' | id)
+
+# Authorize Rs 500.00. Run it twice: same key -> same payment, header Idempotent-Replayed: true
+P=$(curl -s -X POST localhost:8000/v1/payments -H 'content-type: application/json' \
+  -H 'Idempotency-Key: order-1' \
+  -d "{\"merchant_id\":\"$M\",\"customer_id\":\"$C\",\"amount_paise\":50000}" | id)
+
+curl -s -X POST localhost:8000/v1/payments/$P/capture -H 'content-type: application/json' \
+  -H 'Idempotency-Key: order-1-capture' -d "{\"merchant_id\":\"$M\"}"
+curl -s -X POST localhost:8000/v1/payments/$P/refund -H 'content-type: application/json' \
+  -H 'Idempotency-Key: order-1-refund-1' -d "{\"merchant_id\":\"$M\",\"amount_paise\":20000}"
+
+curl -s "localhost:8000/v1/payments/$P?merchant_id=$M" | python3 -m json.tool  # payment + entries
+curl -s localhost:8000/v1/accounts/$C/balance   # -30000: paid Rs 500, got Rs 200 back
 ```
 
 ## Run the tests
@@ -42,18 +58,45 @@ make check       # what CI runs: ruff, mypy --strict, all tests
 
 Run `make` with no arguments to list every target.
 
-## Endpoints (so far)
+## Endpoints
 
 | Method | Path | What it does |
 | --- | --- | --- |
 | `GET` | `/health` | `200` if the database is reachable, else `503` |
 | `POST` | `/v1/accounts` | Create a merchant or customer account (INR only) |
 | `GET` | `/v1/accounts/{id}/balance` | Balance in paise, computed from ledger entries |
+| `POST` | `/v1/payments` | Authorize a payment (`201`); no money moves yet |
+| `POST` | `/v1/payments/{id}/capture` | Capture the full amount: customer → merchant |
+| `POST` | `/v1/payments/{id}/refund` | Refund `amount_paise`, or everything left if omitted |
+| `POST` | `/v1/payments/{id}/void` | Cancel an authorization before capture |
+| `GET` | `/v1/payments/{id}?merchant_id=…` | The payment and its ledger entries |
+
+- Every `POST /v1/payments…` requires an **`Idempotency-Key`** header. Retrying
+  with the same key returns the stored response (`Idempotent-Replayed: true`)
+  and does nothing again; the same key with a different body is `422`.
+- Amounts are integer paise; `100.0` is rejected.
+- Errors always look like `{"error": {"code": "...", "message": "..."}}`. The
+  codes are listed in [design.md §7](docs/design.md#7-request-lifecycle-transactions-and-errors).
+- Interactive docs: http://localhost:8000/docs
+
+## What the tests prove
+
+Against a real server and a real Postgres (`tests/integration/test_concurrency.py`):
+
+- 100 parallel authorizes with one `Idempotency-Key` → exactly 1 payment and
+  100 byte-identical responses. The same for capture → exactly one set of
+  ledger entries.
+- 100 parallel captures with different keys → exactly 1 succeeds.
+- 100 parallel partial refunds → never more than the captured amount.
+- An unbalanced ledger write fails at COMMIT and the client gets an error,
+  never a `2xx`.
 
 ## Docs
 
-- [Design](docs/design.md): problem, data model, why double-entry, integer paise and derived balances
+- [Design](docs/design.md): data model, double-entry, state machine, idempotency, locking, errors, testing
 - [ADR 0001](docs/decisions/0001-integer-paise.md): store money as integer paise
+- [ADR 0002](docs/decisions/0002-idempotency-keys.md): idempotency keys claimed in the request's own transaction
+- [ADR 0003](docs/decisions/0003-ledger-postings.md): ledger postings for authorize, capture, refund and void
 
 ## License
 

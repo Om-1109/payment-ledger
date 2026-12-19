@@ -31,7 +31,23 @@ Later weeks only: Redis rate limiting, k6, Prometheus/Grafana, deploy.
   deferred constraint trigger in migration `0002` (SQLSTATE `23514` at COMMIT).
 - **Ledger is append-only**: no UPDATE/DELETE/TRUNCATE (trigger, SQLSTATE `23001`).
   Fix mistakes with reversing entries.
-- **Balances are derived** (`SUM` of entries), never stored.
+- **Balances are derived** (`SUM` of entries), never stored. Exception:
+  `payments.refunded_paise`, written only by the refund service in the same
+  transaction as the refund entries.
+- **Postings** (ADR 0003): authorize/void post nothing; capture = customer -A,
+  merchant +A; refund = merchant -R, customer +R. Always via `_post()` (both legs).
+- **Status changes only via `services/state_machine.transition()`**, plus an
+  `audit_log` row in the same transaction. `audit_log` is append-only too.
+- **Every write endpoint** requires `Idempotency-Key` and runs through
+  `run_idempotent()` inside the handler's `with session.begin():` (use the
+  `_run()` helper in `api/payments.py`). Services never begin/commit.
+- **Locking:** mutate a payment only after `_lock_payment()` (`SELECT ... FOR
+  UPDATE`, scoped to the merchant). Lock order: idempotency key -> payment ->
+  accounts by ascending id. Don't lock accounts unless a rule needs it.
+- **Errors:** services raise `DomainError` subclasses (`NotFound`/`Conflict`/
+  `Unprocessable`) with a stable `code`; never `HTTPException`. The HTTP mapping
+  and DB SQLSTATE mapping live in `api/errors.py`. One shape:
+  `{"error": {"code", "message"}}`.
 - **One transaction per request**, committed inside the handler/service via
   `with session.begin():` *before* the response is built. Never commit in a
   dependency's teardown: a 2xx must never be sent for something that failed to commit.
@@ -43,7 +59,9 @@ Later weeks only: Redis rate limiting, k6, Prometheus/Grafana, deploy.
 
 ## Layout
 - `src/ledger/api/`: routers + Pydantic schemas (`extra="forbid"` on inputs). HTTP only.
+  `errors.py` = error handlers + `classify_db_error`.
 - `src/ledger/services/`: business logic; takes a `Session`, knows nothing about HTTP.
+  `state_machine.py` (pure), `payments.py`, `idempotency.py`, `errors.py`.
 - `src/ledger/models/`: SQLAlchemy models; import new models in `models/__init__.py`.
 - `src/ledger/db/session.py`: engine, session factory, `get_session` dependency.
 - `src/ledger/main.py`: `create_app(settings)` factory (run with `--factory`).
@@ -54,7 +72,7 @@ Later weeks only: Redis rate limiting, k6, Prometheus/Grafana, deploy.
 ```
 make setup | up | down | migrate | run
 make test | test-unit | lint | fmt | typecheck | check   # check = what CI runs
-uv run alembic revision --rev-id 0003 -m "..."           # then write it by hand
+uv run alembic revision --rev-id 0005 -m "..."           # then write it by hand
 uv run alembic check                                     # models vs DB drift must be empty
 ```
 
@@ -64,8 +82,19 @@ uv run alembic check                                     # models vs DB drift mu
 - Constraint names come from the naming convention in `models/base.py`; use
   `op.f(...)` in migrations.
 - IDs: UUID with `server_default=gen_random_uuid()`; timestamps `TIMESTAMPTZ` `now()`.
-- `ledger_entries.payment_id` is NOT NULL with **no FK yet**; Week 2 adds the FK
-  to `payments` (reset dev DB first).
+- `ledger_entries.payment_id` has an FK to `payments` (0003), and `kind` is
+  NOT NULL. Tests that insert entries directly must create a payment first:
+  `insert_payment()` + `post_entries(..., kind=...)` in `tests/integration/conftest.py`.
+- Migrations are forward-only in practice: never rely on `downgrade()` for
+  real data (ADR 0003). Check a new migration with a downgrade/upgrade round
+  trip on the dev DB and `alembic check` (also run as a test).
+- Amount fields use `AmountPaise` (strict int, `> 0`, `<= BIGINT max`) from
+  `api/schemas.py`.
+- Idempotent responses are canonical JSON (sorted keys) so replays are
+  byte-identical; tests compare `resp.content`.
+- Concurrency tests (`test_concurrency.py`) run a real uvicorn in a thread +
+  `threading.Barrier`; `TestClient` is not real concurrency. When adding a lock,
+  prove the test fails without it.
 - Test isolation = **fresh UUIDs per test**, not rollback (the deferred trigger
   only fires on real COMMIT; the ledger can't be deleted from).
 - pytest runs with `filterwarnings = error`: fix deprecations, don't silence them.
