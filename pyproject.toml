@@ -63,7 +63,7 @@ extend-immutable-calls = ["fastapi.Depends", "fastapi.Query", "fastapi.Path"]
 [tool.mypy]
 python_version = "3.12"
 strict = true
-files = ["src", "tests"]
+files = ["src", "tests", "alembic"]
 plugins = ["pydantic.mypy"]
 warn_unreachable = true
 
