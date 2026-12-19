@@ -4,7 +4,7 @@ Pick one with ``HYPOTHESIS_PROFILE=<name>`` (or pytest's
 ``--hypothesis-profile=<name>``). The default is ``ci``, so a plain
 ``uv run pytest`` stays fast.
 
-- ``ci``: a quick smoke run on every push (a few hundred API calls).
+- ``ci``: a quick run on every push (about 600 operations, ~15 s).
 - ``dev``: a deeper local run while working on the payment rules.
 - ``thorough``: the recorded run: about 10,000 operations sequentially
   (200 examples x 50 steps) and 10,000 in the concurrent test.
@@ -28,7 +28,7 @@ DEFAULT_PROFILE = "ci"
 CONCURRENT_OPS: dict[str, int] = {"ci": 300, "dev": 2_000, "thorough": 10_000}
 
 settings.register_profile(
-    "ci", max_examples=10, stateful_step_count=20, deadline=None, print_blob=True
+    "ci", max_examples=25, stateful_step_count=25, deadline=None, print_blob=True
 )
 settings.register_profile(
     "dev", max_examples=50, stateful_step_count=50, deadline=None, print_blob=True
