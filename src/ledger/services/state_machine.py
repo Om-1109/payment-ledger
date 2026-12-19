@@ -22,6 +22,8 @@ import enum
 from collections.abc import Mapping
 from types import MappingProxyType
 
+from ledger.services.errors import Conflict
+
 
 class PaymentStatus(enum.StrEnum):
     AUTHORIZED = "authorized"
@@ -56,8 +58,10 @@ _TRANSITIONS: Mapping[tuple[PaymentStatus, PaymentAction], PaymentStatus] = Mapp
 )
 
 
-class InvalidTransition(Exception):  # noqa: N818  (domain name, not "...Error")
+class InvalidTransition(Conflict):
     """The action is not allowed from the current status (the API maps this to 409)."""
+
+    code = "invalid_transition"
 
     def __init__(self, current: PaymentStatus, action: PaymentAction) -> None:
         self.current = current

@@ -64,7 +64,7 @@ class TestBalance:
     def test_unknown_account_is_404(self, client: TestClient) -> None:
         resp = client.get(f"/v1/accounts/{uuid.uuid4()}/balance")
         assert resp.status_code == 404
-        assert resp.json() == {"detail": "account not found"}
+        assert resp.json() == {"error": {"code": "not_found", "message": "account not found"}}
 
     def test_malformed_id_is_422(self, client: TestClient) -> None:
         assert client.get("/v1/accounts/not-a-uuid/balance").status_code == 422

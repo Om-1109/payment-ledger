@@ -12,6 +12,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from ledger.api import accounts, health
+from ledger.api.errors import install_error_handlers
 from ledger.config import Settings, get_settings
 from ledger.db.session import make_engine, make_session_factory
 
@@ -27,6 +28,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         engine.dispose()  # close pooled connections on shutdown
 
     app = FastAPI(title="payment-ledger", version="0.1.0", lifespan=lifespan)
+    install_error_handlers(app)
     app.include_router(health.router)
     app.include_router(accounts.router)
     return app
