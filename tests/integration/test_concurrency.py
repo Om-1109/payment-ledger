@@ -9,79 +9,31 @@ Setup:
   40) and inside Postgres (pool of 20 connections).
 - After the storm we check the *database*, not just the responses: payment
   rows, ledger entries, audit rows and idempotency keys.
+
+The server and the storm helper live in ``live_server.py``.
 """
 
-import json
-import socket
-import threading
-import time
 import uuid
 from collections import Counter
 from collections.abc import Callable, Iterator
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any
 
 import httpx2
 import pytest
-import uvicorn
 from sqlalchemy import Engine, func, select
 
-from ledger.config import Settings
-from ledger.main import create_app
 from ledger.models import AuditLog, IdempotencyKey, LedgerEntry, Payment
+from tests.integration.live_server import TIMEOUT_S, serve, storm
 
 N = 100
 AMOUNT = 50_000
-TIMEOUT_S = 30
-
-
-@dataclass(frozen=True)
-class Reply:
-    status: int
-    content: bytes
-    replayed: str | None
-
-    @property
-    def code(self) -> str | None:
-        if self.status < 400:
-            return None
-        return str(json.loads(self.content)["error"]["code"])
-
-    def json(self) -> Any:
-        return json.loads(self.content)
 
 
 @pytest.fixture(scope="module")
 def base_url(database_url: str) -> Iterator[str]:
-    """Start uvicorn in a thread on a pre-bound socket (no port race)."""
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    sock.bind(("127.0.0.1", 0))
-    port = sock.getsockname()[1]
-
-    settings = Settings(database_url=database_url, db_pool_size=20, db_max_overflow=0)
-    config = uvicorn.Config(
-        create_app(settings),
-        log_level="warning",
-        lifespan="on",
-        ws="none",  # no websocket libraries needed
-        timeout_graceful_shutdown=5,
-    )
-    server = uvicorn.Server(config)
-    thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
-    thread.start()
-
-    deadline = time.monotonic() + TIMEOUT_S
-    while not server.started:
-        if time.monotonic() > deadline or not thread.is_alive():
-            raise RuntimeError("uvicorn did not start")
-        time.sleep(0.05)
-    yield f"http://127.0.0.1:{port}"
-
-    server.should_exit = True
-    thread.join(TIMEOUT_S)
-    sock.close()
+    with serve(database_url, pool_size=20) as url:
+        yield url
 
 
 @pytest.fixture(scope="module")
@@ -89,21 +41,6 @@ def http(base_url: str) -> Iterator[httpx2.Client]:
     """For sequential setup calls only (the storm uses one client per thread)."""
     with httpx2.Client(base_url=base_url, timeout=TIMEOUT_S) as c:
         yield c
-
-
-def storm(base_url: str, requests: list[Callable[[httpx2.Client], httpx2.Response]]) -> list[Reply]:
-    """Send all requests at once: one thread + one connection each, released by a barrier."""
-    barrier = threading.Barrier(len(requests))
-
-    def worker(send: Callable[[httpx2.Client], httpx2.Response]) -> Reply:
-        with httpx2.Client(base_url=base_url, timeout=TIMEOUT_S) as client:
-            client.get("/health")  # open the TCP connection before the race starts
-            barrier.wait(TIMEOUT_S)
-            resp = send(client)
-            return Reply(resp.status_code, resp.content, resp.headers.get("Idempotent-Replayed"))
-
-    with ThreadPoolExecutor(max_workers=len(requests)) as pool:
-        return list(pool.map(worker, requests))
 
 
 # ------------------------------------------------------------- setup helpers

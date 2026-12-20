@@ -1,6 +1,6 @@
 # Week 3 plan: property tests, API-key auth, Redis rate limiting, lock timeout
 
-- **Status:** steps 1–2 done, step 3 next.
+- **Status:** steps 1–3 done, step 4 next.
 - **Updated:** 2026-12-20
 - **How we work** (CLAUDE.md): one step at a time. After each step: 3–5 bullets
   on what and why, a command to verify, a Conventional Commit message, then
@@ -56,7 +56,13 @@
    `invariants.py` must hold (the 5 required ones, plus postings match
    ADR 0003) and the DB must match the model. The pure checker has unit tests
    (`tests/unit/test_invariants.py`). Run with `-s` to print the outcome tally.
-3. **Concurrent property test.** Generate an op list (Hypothesis), fire it from
+3. **Done.** `tests/integration/test_payments_concurrent_property.py`; the
+   server and storm helpers moved to `tests/integration/live_server.py`.
+   Hypothesis draws 20–100 ops and 1–4 targets per batch (extremes boosted
+   with `sampled_from`); `max_examples = concurrent_ops() // 60`. Target
+   payments are 100 paise, because Hypothesis favours small integers and
+   larger amounts never produced a 422. Original plan:
+   **Concurrent property test.** Generate an op list (Hypothesis), fire it from
    threads at a real uvicorn server (reuse the pattern in `test_concurrency.py`),
    then `assert_invariants` on every payment touched. Size from
    `concurrent_ops()`: `ci` 300, `thorough` 10,000. Don't predict per-call
@@ -91,7 +97,7 @@
 10. **Docs:** design.md, README, CLAUDE.md, claiming only what tests prove.
     Record a `HYPOTHESIS_PROFILE=thorough` run (counts and time).
 
-## Lessons from steps 1–2 (keep in mind)
+## Lessons from steps 1–3 (keep in mind)
 
 - Hypothesis replays an example by repeating its choices. Anything picked with
   `sampled_from` must come out in the same order every run: use creation
@@ -102,6 +108,9 @@
   `run_state_machine_as_test`. Check coverage with our own outcome tally.
 - Swarm testing and the bias towards the first items in a bundle can starve
   rules. Check the tally after changing the rules.
+- Hypothesis favours small integers and doesn't promise to hit the ends of a
+  range. If a branch needs a big value, scale the scenario down (100-paise
+  payments) or add the ends explicitly (`| st.sampled_from([lo, hi])`).
 
 ## Risks
 

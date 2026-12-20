@@ -395,6 +395,19 @@ transaction:
   `threading.Barrier`. Afterwards the tests check the database, not just the
   responses. Thread-level tests use `threading.Event` gates so the interleaving
   is deterministic, not timing-based.
+- **Concurrent property test** (`test_payments_concurrent_property.py`):
+  Hypothesis draws batches of 20-100 operations (authorize, capture, void,
+  refunds, GETs, another merchant's capture, replays of the same key) on 1-4
+  payments and fires each batch at once against the live server. The test
+  doesn't predict which request wins, because that depends on timing. It
+  checks what must hold in every order: each reply is an allowed outcome
+  (never a 5xx), replays of a key are byte-identical, the ledger invariants
+  hold, and the replies agree with the DB (one capture/void winner at most,
+  successful refunds add up to `refunded_paise`, one audit row each).
+  - **Limitation:** shrinking is less reliable than in the sequential tests.
+    If a failure depends on the interleaving, the same batch can pass on a
+    rerun, so the shrunk example may not be minimal. Keep the printed
+    example and rerun with `HYPOTHESIS_PROFILE=dev` or `thorough`.
 - **What the DB tests prove:**
   - an unbalanced insert fails at COMMIT, and nothing is saved;
   - UPDATE, DELETE and TRUNCATE on the ledger and the audit log are rejected;

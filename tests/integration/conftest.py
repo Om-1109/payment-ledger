@@ -12,6 +12,7 @@ import uuid
 from collections.abc import Iterator
 from pathlib import Path
 
+import httpx2
 import pytest
 from alembic import command
 from alembic.config import Config
@@ -61,7 +62,7 @@ def client(database_url: str) -> Iterator[TestClient]:
         yield c
 
 
-def create_account(client: TestClient, owner_type: str = "customer") -> uuid.UUID:
+def create_account(client: httpx2.Client, owner_type: str = "customer") -> uuid.UUID:
     resp = client.post("/v1/accounts", json={"owner_type": owner_type})
     assert resp.status_code == 201, resp.text
     return uuid.UUID(resp.json()["id"])
