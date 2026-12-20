@@ -1,5 +1,10 @@
 # Local development services. Tests do NOT use these: they start their own
 # throwaway Postgres and Redis via Testcontainers.
+#
+# Profiles keep `make up` light (db + redis only, for `make run`):
+#   --profile app   the API in a container (+ a one-shot `migrate`)
+#   --profile obs   Prometheus + Grafana
+# `make stack` starts everything.
 services:
   db:
     image: postgres:16-alpine
@@ -33,5 +38,82 @@ services:
       timeout: 3s
       retries: 15
 
+  # Applies migrations, then exits. The API waits for it to succeed, so it
+  # never serves on an old schema. Same image as the API.
+  migrate:
+    profiles: ["app"]
+    build: .
+    image: payment-ledger:local
+    command: ["alembic", "upgrade", "head"]
+    env_file: .env
+    environment:
+      # Overrides .env's localhost URL: inside the network the DB is `db`.
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    profiles: ["app"]
+    build: .
+    image: payment-ledger:local
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      REDIS_URL: redis://redis:6379/0
+    ports:
+      # Same port as `make run`: run one or the other, or set API_PORT.
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    # Health check: the image's HEALTHCHECK (GET /health, DB only).
+
+  prometheus:
+    profiles: ["obs"]
+    image: prom/prometheus:v3.17.0
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - promdata:/prometheus
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"  # localhost only, not your LAN
+
+  # Dashboards are provisioned from observability/grafana (read-only), so
+  # Grafana keeps no state worth a volume.
+  grafana:
+    profiles: ["obs"]
+    image: grafana/grafana:13.3.3
+    restart: unless-stopped
+    environment:
+      # A default, not `:?`: compose checks required variables even for
+      # services whose profile is off, so `:?` would break `make up` for an
+      # older .env. Local only (bound to 127.0.0.1); set it in .env anyway.
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"      # view dashboards without logging in
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/ledger.json
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/etc/grafana/dashboards:ro
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"  # localhost only, not your LAN
+    depends_on:
+      - prometheus
+
 volumes:
   pgdata:
+  promdata:

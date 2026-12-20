@@ -1,0 +1,12 @@
+# Local Prometheus (docker compose --profile obs). Scrapes the `api` service
+# over the compose network. Locally METRICS_TOKEN is empty, so /metrics is
+# open (ADR 0006); the deploy's scraper is configured in step 5.
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+scrape_configs:
+  - job_name: ledger-api
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["api:8000"]

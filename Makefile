@@ -3,7 +3,7 @@
 # always run the underlying command directly.
 
 .DEFAULT_GOAL := help
-.PHONY: help setup up down migrate run test test-unit lint fmt typecheck check
+.PHONY: help setup up down migrate run image stack test test-unit lint fmt typecheck check
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | \
@@ -16,14 +16,20 @@ setup: ## First-time setup: create .env from the example (if missing), install d
 up: ## Start Postgres and Redis and wait until they are healthy
 	docker compose up -d --wait
 
-down: ## Stop Postgres (data is kept in the pgdata volume)
-	docker compose down
+down: ## Stop all services, incl. the stack (data is kept in the volumes)
+	docker compose --profile app --profile obs down
 
 migrate: ## Apply all Alembic migrations to the dev database
 	uv run alembic upgrade head
 
 run: ## Run the API with auto-reload on http://localhost:8000
 	uv run uvicorn ledger.main:create_app --factory --reload
+
+image: ## Build the API image (same image locally and on the deploy)
+	docker build --tag payment-ledger:local .
+
+stack: ## Run DB, Redis, migrations, API, Prometheus and Grafana in containers
+	docker compose --profile app --profile obs up -d --build --wait
 
 test: ## Run all tests (integration tests need Docker)
 	uv run pytest

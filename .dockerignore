@@ -1,0 +1,25 @@
+# Keep the build context small and free of secrets: nothing here can end up
+# in an image layer. The image needs only pyproject.toml, uv.lock, README.md,
+# LICENSE, src/, alembic/ and alembic.ini.
+.env
+.env.*
+!.env.example
+.git
+.github
+.venv
+**/__pycache__
+**/*.py[cod]
+.mypy_cache
+.ruff_cache
+.pytest_cache
+.hypothesis
+.coverage
+htmlcov
+tests
+docs
+benchmarks
+observability
+loadtest
+Dockerfile
+docker-compose.yml
+Makefile

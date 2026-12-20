@@ -60,6 +60,25 @@ curl -s localhost:8000/v1/payments/$P -H "$AUTH" | python3 -m json.tool  # payme
 curl -s localhost:8000/v1/accounts/$M/balance -H "$AUTH"  # 30000: got Rs 500, refunded Rs 200
 ```
 
+## Run the full stack in containers
+
+The same image runs locally and on the deploy (`Dockerfile`: multi-stage uv
+build, non-root user, health check on `/health`).
+
+```bash
+make stack     # db, redis, migrations, API, Prometheus, Grafana (all on 127.0.0.1)
+docker compose exec api python -m ledger.cli create-merchant   # a key for the container API
+make down      # stop everything; data stays in the volumes
+```
+
+- API: http://localhost:8000 (same port as `make run`: use one or the other, or set `API_PORT`)
+- Prometheus: http://localhost:9090 (scrapes `/metrics` every 5 s)
+- Grafana: http://localhost:3000, dashboard "payment-ledger: API overview"
+  (requests/s, p50/p95/p99, 5xx share, 429s, 409s by code, rate-limit
+  fail-open, DB pool). Anonymous users can view; `admin` / `GRAFANA_ADMIN_PASSWORD` to edit.
+
+`make up` still starts only Postgres and Redis (compose profiles `app` and `obs`).
+
 ## Run the tests
 
 ```bash

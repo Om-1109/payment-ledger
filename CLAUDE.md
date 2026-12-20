@@ -77,12 +77,14 @@ Redis 7 (redis-py, sync) for rate limiting. Later weeks only: k6, Prometheus/Gra
 - `src/ledger/ratelimit.py`: Redis token bucket (one Lua script, Redis `TIME`) and
   `make_redis()`. `api/ratelimit.py`: the per-merchant dependency, fail open on
   `redis.RedisError` with a throttled warning.
+- `observability/`: Prometheus config + provisioned Grafana datasource/dashboard
+  (`tests/unit/test_observability.py` checks the dashboard's metric names).
 - `alembic/versions/`: hand-written migrations, ids `0001`, `0002`, ... (`--rev-id`).
 - `tests/unit/` (no DB), `tests/integration/` (auto-marked `integration`).
 
 ## Commands
 ```
-make setup | up | down | migrate | run
+make setup | up | down | migrate | run | image | stack   # stack = API+Prom+Grafana in Docker
 make test | test-unit | lint | fmt | typecheck | check   # check = what CI runs
 uv run alembic revision --rev-id 0005 -m "..."           # then write it by hand
 uv run alembic check                                     # models vs DB drift must be empty

@@ -1,6 +1,6 @@
 # Week 4 plan: metrics, load test, deploy, public demo, v1.0.0
 
-- **Status:** step 1 done; waiting for "next".
+- **Status:** step 2 done; waiting for "next".
 - **Updated:** 2026-12-20
 - **How we work** (CLAUDE.md): one step at a time. After each step: 3–5 bullets
   on what and why, a command to verify, a Conventional Commit message, then
@@ -47,7 +47,7 @@
    - DB pool gauges read from `engine.pool` at scrape time;
    - `GET /metrics`: no merchant auth, no rate limit, optional
      `METRICS_TOKEN`. Tests for all of the above; ADR 0006.
-2. **Container + observability.** `Dockerfile` (multi-stage uv, non-root, the
+2. **Done.** **Container + observability.** `Dockerfile` (multi-stage uv, non-root, the
    same image for local and deploy). Compose: `api`, Prometheus, Grafana
    (profile), provisioned datasource and a dashboard JSON in `observability/`
    (requests/s, p50/p95/p99, error rate, 429s).

@@ -581,7 +581,9 @@ transaction:
 ## 12. Open questions and future work
 
 - Per-IP limits in front of auth; `RateLimit-*` headers (ADR 0005).
-- **Week 4:** deployment, k6 load tests, Prometheus/Grafana.
+- **Week 4:** Prometheus metrics (ADR 0006), a container image, and a local
+  Prometheus + Grafana stack (`make stack`) are done. Planned: k6 load tests,
+  deployment (Grafana/Prometheus stay local-only for now).
 - Retention job for old idempotency keys.
 - Partial capture, fees, holds (ADR 0003, "When to revisit").
 - If balance reads get slow: snapshots (see §6).

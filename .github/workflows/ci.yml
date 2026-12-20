@@ -46,3 +46,22 @@ jobs:
       # Docker daemon preinstalled on GitHub's Ubuntu runners.
       - name: Test
         run: uv run pytest
+
+  image:
+    name: docker image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v7
+
+      # The same Dockerfile the deploy uses: build it on every push so it
+      # can't rot. BuildKit (default on the runner) is needed for the cache
+      # and bind mounts.
+      - name: Build
+        run: docker build --tag payment-ledger:ci .
+
+      - name: Runs as non-root and imports the app
+        run: |
+          test "$(docker run --rm payment-ledger:ci id -u)" != "0"
+          docker run --rm payment-ledger:ci python -c "import ledger.main"
