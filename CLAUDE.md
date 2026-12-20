@@ -42,8 +42,11 @@ Redis 7 (redis-py, sync) for rate limiting. Later weeks only: k6, Prometheus/Gra
   `run_idempotent()` inside the handler's `with session.begin():` (use the
   `_run()` helper in `api/payments.py`). Services never begin/commit.
 - **Locking:** mutate a payment only after `_lock_payment()` (`SELECT ... FOR
-  UPDATE`, scoped to the merchant). Lock order: idempotency key -> payment ->
+  UPDATE`, scoped to the merchant, waiting at most `lock_timeout_ms` =
+  `settings.payment_lock_timeout_ms`). Lock order: idempotency key -> payment ->
   accounts by ascending id. Don't lock accounts unless a rule needs it.
+  Bound lock waits with `services/locking.local_lock_timeout()`, and never catch
+  its `55P03` as a `DomainError` (it would be stored on the key; D6).
 - **Errors:** services raise `DomainError` subclasses (`NotFound`/`Conflict`/
   `Unprocessable`) with a stable `code`; never `HTTPException`. The HTTP mapping
   and DB SQLSTATE mapping live in `api/errors.py`. One shape:
@@ -101,6 +104,9 @@ uv run alembic check                                     # models vs DB drift mu
   `api/schemas.py`.
 - Idempotent responses are canonical JSON (sorted keys) so replays are
   byte-identical; tests compare `resp.content`.
+- To hold a row lock in a test, use `tests/integration/row_lock.row_locked()`
+  (its own thread, lets go after 10 s): a missing timeout then fails the test
+  instead of hanging it.
 - Concurrency tests (`test_concurrency.py`) run a real uvicorn in a thread +
   `threading.Barrier`; `TestClient` is not real concurrency. When adding a lock,
   prove the test fails without it.

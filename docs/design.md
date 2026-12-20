@@ -33,8 +33,7 @@
 - **Rate limited per merchant** (§10, ADR 0005): a Redis token bucket; over
   the limit is `429` + `Retry-After`. If Redis is down, requests are allowed
   (fail open).
-- **Not built yet:** a timeout on the payment row lock (Week 3), retention of
-  old idempotency keys, customer or admin access to the API, per-IP limits.
+- **Not built yet:** retention of old idempotency keys, customer or admin access to the API, per-IP limits.
 - **Out of scope:** real card networks, multiple currencies, FX, payouts to
   banks, partial capture.
 
@@ -414,8 +413,30 @@ transaction:
     `refunded_paise` always equals the ledger's refund credits.
   - With `FOR UPDATE` removed (checked by hand), these tests fail: 20 of 100
     captures succeeded, and refunds reached twice the captured amount.
-- **Planned:** a lock timeout for the payment row lock (today a request waits
-  for it as long as the holder takes).
+- **Bounded wait for the payment row lock** (`PAYMENT_LOCK_TIMEOUT_MS`,
+  default 2000 ms; Week 3 D6):
+  - `_lock_payment()` sets `lock_timeout` (`SET LOCAL`) for the `FOR UPDATE`
+    alone and restores the previous value right after, so later lock waits
+    in the transaction (FK key-share locks, the deferred trigger) aren't cut
+    short. The idempotency claim does the same with its own 2 s wait.
+    `lock_timeout` counts only time spent waiting for a lock; a slow query
+    isn't cancelled.
+  - Past the limit Postgres raises `55P03`. It is deliberately **not** turned
+    into a `DomainError`: that would be stored on the idempotency key and
+    replayed forever. As a DB error, the whole transaction rolls back (key
+    included) and the client gets 409 `concurrency_conflict` +
+    `Retry-After: 1`; a retry with the same key runs for real.
+  - Tested (`test_payment_lock_timeout.py`), for capture, void and refund:
+    another connection holds the row; the request waits at least the
+    timeout, gets the 409, saves nothing (no key, entries, audit row or
+    status change), and the same key succeeds once the row is free. With
+    the timeout removed (checked by hand), these tests fail (200 after the
+    holder lets go at 10 s) rather than hang.
+  - The concurrent property test runs with the real 2 s and accepts
+    `concurrency_conflict` for capture/void/refund; all invariants must
+    still hold. With a 1 ms timeout (checked by hand) it produced 106
+    conflicts in one `ci` run and still passed. `test_concurrency.py` uses
+    30 s: it is about who wins a race, not about timeouts.
 
 ### Rate limiting (ADR 0005)
 
@@ -509,7 +530,7 @@ transaction:
 
 ## 12. Open questions and future work
 
-- **Week 3 (remaining):** a timeout on the payment row lock.
+- **Week 3 (remaining):** docs pass and a recorded `thorough` property run.
 - Per-IP limits in front of auth; `RateLimit-*` headers (ADR 0005).
 - **Week 4:** deployment, k6 load tests, Prometheus/Grafana.
 - Retention job for old idempotency keys.

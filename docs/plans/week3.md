@@ -1,6 +1,6 @@
 # Week 3 plan: property tests, API-key auth, Redis rate limiting, lock timeout
 
-- **Status:** steps 1–8 done, step 9 next.
+- **Status:** steps 1–9 done, step 10 next.
 - **Updated:** 2026-12-20
 - **How we work** (CLAUDE.md): one step at a time. After each step: 3–5 bullets
   on what and why, a command to verify, a Conventional Commit message, then
@@ -198,12 +198,22 @@
    (throttled) warning in the log; `docker compose start redis`.
 
    **Commit:** `feat(ratelimit): enforce per-merchant rate limit (429 + Retry-After, fail open) (ADR 0005)`
-9. **Payment lock timeout:** `PAYMENT_LOCK_TIMEOUT_MS` (default 2000), set with
+9. **Done.** `services/locking.local_lock_timeout()` (shared with the
+   idempotency claim) around `_lock_payment()`'s `FOR UPDATE`; 55P03 stays a
+   DB error -> 409 `concurrency_conflict` + `Retry-After: 1`, key rolled back.
+   `test_payment_lock_timeout.py` (capture/void/refund) and a scoping test.
+   Found and fixed: the old service lock test held the lock on a connection
+   in its own thread, so without the timeout it *hung*; both tests now use
+   `row_lock.row_locked()` (holder thread, lets go after 10 s) and *fail*
+   instead (checked: 4 failures, no hang). The property test's new
+   `concurrency_conflict` branch never ran at 2 s under `ci`; with 1 ms
+   (checked by hand) it produced 106 conflicts and passed. Original plan:
+   **Payment lock timeout:** `PAYMENT_LOCK_TIMEOUT_MS` (default 2000), set with
    SET LOCAL just before `_lock_payment()`. Test: another transaction holds the
    row -> quick 409 + Retry-After, and the key isn't stored (a retry runs).
    Show that the test hangs or fails without the timeout.
 
-   **Detailed plan (approved, including the concurrency-test timeouts; not started):**
+   **Detailed plan (approved, including the concurrency-test timeouts):**
 
    1. **Setting:** `payment_lock_timeout_ms` (default 2000, 1–30,000) in
       `Settings` and `.env.example`.

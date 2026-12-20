@@ -19,8 +19,13 @@ things that hold in *every* order:
 
 1. each reply is one of the outcomes allowed for its op (never a 5xx);
 2. replies that share a key are byte-identical, and exactly one of them did
-   the work (except ``idempotency_key_in_progress``, which a replay may get
-   if the first request holds the key longer than the 2 s wait);
+   the work. Two exceptions, both "nothing happened, retry", never stored:
+   ``idempotency_key_in_progress`` (a replay waited more than 2 s for the
+   key) and ``concurrency_conflict`` (a capture/void/refund waited more than
+   the real 2 s ``payment_lock_timeout_ms`` for the payment row). A key whose
+   every reply was one of those did nothing at all. Per target, at least one
+   capture/void/refund must still get past the lock: the first to take it
+   never waits;
 3. a GET taken mid-storm is internally consistent (one snapshot);
 4. the ledger invariants (``invariants.py``) hold for every payment touched;
 5. replies agree with the DB: at most one capture/void wins per payment,
@@ -73,6 +78,9 @@ EXAMPLES = max(1, concurrent_ops() // MEAN_OPS)
 POOL_SIZE = 40
 
 IN_PROGRESS = "idempotency_key_in_progress"
+CONFLICT = "concurrency_conflict"  # payment row lock wait > payment_lock_timeout_ms
+RETRY_LATER = {IN_PROGRESS, CONFLICT}  # nothing happened, nothing stored
+APP_LOCK_TIMEOUT_MS = 2_000  # the app default: this test runs with the real value
 
 
 class Kind(StrEnum):
@@ -82,6 +90,9 @@ class Kind(StrEnum):
     AUTHORIZE = "authorize"
     GET = "get"
     FOREIGN = "foreign_capture"  # another merchant tries to capture our payment
+
+
+LOCKING = {Kind.CAPTURE, Kind.VOID, Kind.REFUND}  # wait on the payment row lock
 
 
 @dataclass(frozen=True, slots=True)
@@ -244,6 +255,8 @@ def check_replies(batch: Batch, replies: list[Reply]) -> dict[int, tuple[Op, Rep
         allowed = ALLOWED[op.kind]
         if op.slot is not None and shared[op.slot] > 1:
             allowed |= {(409, IN_PROGRESS)}
+        if op.kind in LOCKING:
+            allowed |= {(409, CONFLICT)}
         assert outcome in allowed, f"{op} got {r.status} {r.content!r}"
         if op.kind is Kind.GET:
             check_get_is_consistent(r)
@@ -254,15 +267,32 @@ def check_replies(batch: Batch, replies: list[Reply]) -> dict[int, tuple[Op, Rep
             groups[op.slot].append((op, r))
     real: dict[int, tuple[Op, Reply]] = {}
     for slot, group in groups.items():
-        done = [(op, r) for op, r in group if r.code != IN_PROGRESS]
-        # The request that claimed the key never gets "in progress", so one is always here.
-        assert done, f"slot {slot}: every reply was {IN_PROGRESS}"
+        done = [(op, r) for op, r in group if r.code not in RETRY_LATER]
+        if not done:
+            # The key's owner gave up on the payment lock and rolled back (key
+            # included); any replays then did the same, or waited too long.
+            assert any(r.code == CONFLICT for _, r in group), (
+                f"slot {slot}: every reply was {IN_PROGRESS}"
+            )
+            continue
         assert len({r.content for _, r in done}) == 1, f"slot {slot}: replays differ"
         assert [r.replayed for _, r in done].count("false") == 1, (
             f"slot {slot}: expected exactly one request to do the work, "
             f"got Idempotent-Replayed={[r.replayed for _, r in done]}"
         )
         real[slot] = done[0]
+
+    # The first request to take a payment's row lock never waits, so at
+    # least one per target gets past it, whatever the timeout.
+    for t in {op.target for op in batch.ops if op.kind in LOCKING}:
+        replies_t = [
+            r
+            for op, r in zip(batch.ops, replies, strict=True)
+            if op.kind in LOCKING and op.target == t
+        ]
+        assert any(r.code not in RETRY_LATER for r in replies_t), (
+            f"target {t}: no capture/void/refund got past the lock"
+        )
     return real
 
 
@@ -328,7 +358,9 @@ def check_db(engine: Engine, world: World, real: dict[int, tuple[Op, Reply]]) ->
 
 @pytest.fixture(scope="module")
 def base_url(database_url: str) -> Iterator[str]:
-    with serve(database_url, pool_size=POOL_SIZE) as url:
+    with serve(
+        database_url, pool_size=POOL_SIZE, payment_lock_timeout_ms=APP_LOCK_TIMEOUT_MS
+    ) as url:
         yield url
 
 

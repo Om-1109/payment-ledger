@@ -91,8 +91,9 @@
   - a deferred trigger rejects a COMMIT that leaves a key without a stored
     response (otherwise retries would look "in progress" forever);
   - a trigger makes a stored response write-once.
-- The 2 s `lock_timeout` covers **only the claim**; it is reset right after,
-  so waiting for the payment's row lock is not cut short.
+- The 2 s `lock_timeout` covers **only the claim**; it is reset right after.
+  The payment's row lock has its own limit (`PAYMENT_LOCK_TIMEOUT_MS`, Week 3
+  step 9), which fails as a DB error so the key is rolled back, not stored.
 
 ## Consequences
 

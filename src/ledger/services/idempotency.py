@@ -35,7 +35,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import func, select, update
+from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
@@ -43,8 +43,7 @@ from sqlalchemy.orm import Session
 from ledger.models import IdempotencyKey
 from ledger.models.idempotency_key import MAX_KEY_LENGTH
 from ledger.services.errors import Conflict, DomainError, Unprocessable
-
-LOCK_NOT_AVAILABLE = "55P03"
+from ledger.services.locking import LOCK_NOT_AVAILABLE, local_lock_timeout
 
 
 class InvalidIdempotencyKey(Unprocessable):
@@ -131,25 +130,22 @@ def _claim(
     session: Session, merchant_id: uuid.UUID, key: str, req_hash: str, wait_ms: int
 ) -> uuid.UUID | None:
     """INSERT the key; return its id, or None if a committed row already exists."""
-    # set_config(..., is_local=true) == SET LOCAL, but takes bind parameters.
-    previous = session.scalar(select(func.current_setting("lock_timeout")))
-    session.execute(select(func.set_config("lock_timeout", f"{wait_ms}ms", True)))
-    try:
-        row_id: uuid.UUID | None = session.execute(
-            insert(IdempotencyKey)
-            .values(merchant_id=merchant_id, key=key, request_hash=req_hash)
-            .on_conflict_do_nothing(index_elements=["merchant_id", "key"])
-            .returning(IdempotencyKey.id)
-        ).scalar_one_or_none()
-    except DBAPIError as exc:
-        if getattr(exc.orig, "sqlstate", None) == LOCK_NOT_AVAILABLE:
-            raise IdempotencyKeyInProgress(
-                "a request with this Idempotency-Key is still being processed; retry later"
-            ) from exc
-        raise
-    # The wait limit is for duplicate requests only, not for queueing on the
-    # payment row lock later in this transaction.
-    session.execute(select(func.set_config("lock_timeout", previous, True)))
+    # The wait limit is for duplicate requests only: it is restored before the
+    # payment row lock, which has its own (payment_lock_timeout_ms).
+    with local_lock_timeout(session, wait_ms):
+        try:
+            row_id: uuid.UUID | None = session.execute(
+                insert(IdempotencyKey)
+                .values(merchant_id=merchant_id, key=key, request_hash=req_hash)
+                .on_conflict_do_nothing(index_elements=["merchant_id", "key"])
+                .returning(IdempotencyKey.id)
+            ).scalar_one_or_none()
+        except DBAPIError as exc:
+            if getattr(exc.orig, "sqlstate", None) == LOCK_NOT_AVAILABLE:
+                raise IdempotencyKeyInProgress(
+                    "a request with this Idempotency-Key is still being processed; retry later"
+                ) from exc
+            raise
     return row_id
 
 

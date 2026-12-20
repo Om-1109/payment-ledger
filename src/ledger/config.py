@@ -21,6 +21,9 @@ class Settings(BaseSettings):
     # How long a request waits for an in-flight request with the same
     # Idempotency-Key before answering 409 (ADR 0002).
     idempotency_wait_ms: int = Field(default=2000, ge=1, le=30_000)
+    # How long capture/refund/void wait for another request holding the same
+    # payment's row lock before answering 409 concurrency_conflict.
+    payment_lock_timeout_ms: int = Field(default=2000, ge=1, le=30_000)
 
     # Rate limiting (Week 3, ADR 0005): a token bucket per merchant, kept in
     # Redis. False = no Redis client and no Redis calls at all (test apps).

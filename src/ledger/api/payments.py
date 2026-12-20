@@ -187,6 +187,7 @@ def capture_payment(
             payment_id=payment_id,
             merchant_id=merchant.merchant_id,
             actor=merchant.actor,
+            lock_timeout_ms=settings.payment_lock_timeout_ms,
         ),
     )
 
@@ -221,6 +222,7 @@ def refund_payment(
             merchant_id=merchant.merchant_id,
             amount_paise=refund.amount_paise,
             actor=merchant.actor,
+            lock_timeout_ms=settings.payment_lock_timeout_ms,
         ),
     )
 
@@ -253,6 +255,7 @@ def void_payment(
             payment_id=payment_id,
             merchant_id=merchant.merchant_id,
             actor=merchant.actor,
+            lock_timeout_ms=settings.payment_lock_timeout_ms,
         ),
     )
 

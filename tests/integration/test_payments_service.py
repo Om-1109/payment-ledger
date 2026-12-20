@@ -4,6 +4,7 @@ Each operation runs inside ``with session.begin():`` exactly like a request
 will, so the deferred sum-to-zero trigger really runs at every COMMIT.
 """
 
+import time
 import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -20,9 +21,11 @@ from ledger.services.balance import to_paise
 from ledger.services.errors import DomainError, NotFound
 from ledger.services.state_machine import InvalidTransition, PaymentStatus
 from tests.integration.conftest import insert_account
+from tests.integration.row_lock import HOLD_AT_MOST_S, row_locked
 
 S = PaymentStatus
 AMOUNT = 50_000  # Rs 500.00
+LOCK_MS = 2_000  # the payment_lock_timeout_ms default
 
 
 @dataclass(frozen=True)
@@ -68,18 +71,27 @@ def authorize(session: Session, p: Parties, amount: int = AMOUNT) -> uuid.UUID:
 
 def capture(session: Session, p: Parties, pid: uuid.UUID) -> Payment:
     with session.begin():
-        return svc.capture(session, payment_id=pid, merchant_id=p.merchant, actor=p.actor)
+        return svc.capture(
+            session, payment_id=pid, merchant_id=p.merchant, actor=p.actor, lock_timeout_ms=LOCK_MS
+        )
 
 
 def void(session: Session, p: Parties, pid: uuid.UUID) -> Payment:
     with session.begin():
-        return svc.void(session, payment_id=pid, merchant_id=p.merchant, actor=p.actor)
+        return svc.void(
+            session, payment_id=pid, merchant_id=p.merchant, actor=p.actor, lock_timeout_ms=LOCK_MS
+        )
 
 
 def refund(session: Session, p: Parties, pid: uuid.UUID, amount: int | None) -> Payment:
     with session.begin():
         return svc.refund(
-            session, payment_id=pid, merchant_id=p.merchant, amount_paise=amount, actor=p.actor
+            session,
+            payment_id=pid,
+            merchant_id=p.merchant,
+            amount_paise=amount,
+            actor=p.actor,
+            lock_timeout_ms=LOCK_MS,
         )
 
 
@@ -362,16 +374,37 @@ def test_capture_waits_for_the_payment_row_lock(
     session: Session, engine: Engine, parties: Parties
 ) -> None:
     """Proves capture really takes FOR UPDATE: while another transaction holds
-    the row, capture blocks (here: gives up after a short lock_timeout)."""
+    the row, capture blocks, and gives up after ``lock_timeout_ms`` with
+    55P03 as a DB error (not a DomainError: see services/payments.py)."""
     pid = authorize(session, parties)
 
-    with engine.connect() as holder:
-        holder.execute(text("SELECT 1 FROM payments WHERE id = :id FOR UPDATE"), {"id": pid})
-
+    with row_locked(engine, pid):  # released after 10 s at most: no hang
+        started = time.monotonic()
         with pytest.raises(DBAPIError) as exc_info, session.begin():
-            session.execute(text("SET LOCAL lock_timeout = '200ms'"))
-            svc.capture(session, payment_id=pid, merchant_id=parties.merchant, actor="t")
+            svc.capture(
+                session,
+                payment_id=pid,
+                merchant_id=parties.merchant,
+                actor="t",
+                lock_timeout_ms=200,
+            )
         assert getattr(exc_info.value.orig, "sqlstate", None) == "55P03"
-        holder.rollback()
+        assert 0.2 <= time.monotonic() - started < HOLD_AT_MOST_S / 2  # waited, then gave up
 
     assert capture(session, parties, pid).status is S.CAPTURED  # lock released: works now
+
+
+def test_the_lock_timeout_applies_only_to_the_payment_lock(
+    session: Session, parties: Parties
+) -> None:
+    """Later lock waits in the transaction (FK key-share locks, the deferred
+    trigger at COMMIT) keep the previous lock_timeout."""
+    pid = authorize(session, parties)
+    with session.begin():
+        before = session.scalar(text("SHOW lock_timeout"))
+        svc.capture(
+            session, payment_id=pid, merchant_id=parties.merchant, actor="t", lock_timeout_ms=123
+        )
+        after = session.scalar(text("SHOW lock_timeout"))
+    assert before != "123ms"
+    assert after == before

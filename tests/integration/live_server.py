@@ -47,10 +47,17 @@ class Reply:
 
 
 @contextmanager
-def serve(database_url: str, *, pool_size: int) -> Iterator[str]:
+def serve(
+    database_url: str, *, pool_size: int, payment_lock_timeout_ms: int = 30_000
+) -> Iterator[str]:
     """Run the app under uvicorn on a pre-bound socket (no port race); yield its URL.
 
     ``max_overflow=0`` so ``pool_size`` is the exact number of DB connections.
+
+    ``payment_lock_timeout_ms`` defaults to 30 s, not the app's 2 s: 100
+    requests queued on one payment row can take longer than 2 s in total on a
+    slow runner, and the tests that use the default are about who wins a race,
+    not about timeouts. The concurrent property test passes the real 2 s.
     """
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -62,6 +69,7 @@ def serve(database_url: str, *, pool_size: int) -> Iterator[str]:
         database_url=database_url,
         db_pool_size=pool_size,
         db_max_overflow=0,
+        payment_lock_timeout_ms=payment_lock_timeout_ms,
         rate_limit_enabled=False,
     )
     config = uvicorn.Config(

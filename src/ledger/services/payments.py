@@ -13,6 +13,12 @@ Locking (READ COMMITTED, Postgres's default):
 - Accounts are not locked. Balances are derived (no row to update), and
   inserting ledger entries never conflicts. The FKs take a light KEY SHARE
   lock on the account rows by themselves.
+- The wait for the payment row lock is bounded by ``lock_timeout_ms``
+  (``PAYMENT_LOCK_TIMEOUT_MS``, default 2 s). Past it Postgres raises 55P03,
+  which is deliberately *not* caught here: the whole transaction rolls back,
+  idempotency key included, and the API answers 409 ``concurrency_conflict``
+  + ``Retry-After``. A DomainError would be stored on the key and replayed
+  forever; this way a retry runs for real (Week 3 D6).
 - Lock order is always: idempotency key -> payment -> (future) accounts by
   ascending id. Every transaction takes locks in that order, so two can never
   wait on each other in a cycle, which is what a deadlock is.
@@ -31,6 +37,7 @@ from sqlalchemy.orm import Session
 
 from ledger.models import Account, AuditLog, EntryKind, LedgerEntry, OwnerType, Payment
 from ledger.services.errors import NotFound, Unprocessable
+from ledger.services.locking import local_lock_timeout
 from ledger.services.state_machine import (
     INITIAL_STATUS,
     PaymentAction,
@@ -85,10 +92,15 @@ def authorize(
 
 
 def capture(
-    session: Session, *, payment_id: uuid.UUID, merchant_id: uuid.UUID, actor: str
+    session: Session,
+    *,
+    payment_id: uuid.UUID,
+    merchant_id: uuid.UUID,
+    actor: str,
+    lock_timeout_ms: int,
 ) -> Payment:
     """Take the full authorized amount: customer -A, merchant +A."""
-    payment = _lock_payment(session, payment_id, merchant_id)
+    payment = _lock_payment(session, payment_id, merchant_id, lock_timeout_ms)
     new_status = transition(payment.status, PaymentAction.CAPTURE)
     amount = payment.amount_paise
     _post(
@@ -102,9 +114,16 @@ def capture(
     return _move(session, payment, new_status, actor)
 
 
-def void(session: Session, *, payment_id: uuid.UUID, merchant_id: uuid.UUID, actor: str) -> Payment:
+def void(
+    session: Session,
+    *,
+    payment_id: uuid.UUID,
+    merchant_id: uuid.UUID,
+    actor: str,
+    lock_timeout_ms: int,
+) -> Payment:
     """Cancel an authorization. Posts no entries: nothing was posted at authorize."""
-    payment = _lock_payment(session, payment_id, merchant_id)
+    payment = _lock_payment(session, payment_id, merchant_id, lock_timeout_ms)
     new_status = transition(payment.status, PaymentAction.VOID)
     return _move(session, payment, new_status, actor)
 
@@ -116,13 +135,14 @@ def refund(
     merchant_id: uuid.UUID,
     amount_paise: int | None,
     actor: str,
+    lock_timeout_ms: int,
 ) -> Payment:
     """Refund ``amount_paise``, or everything still refundable if it is None.
 
     Order of checks: state first (409: e.g. refunding a voided payment is
     wrong whatever the amount), then the amount (422).
     """
-    payment = _lock_payment(session, payment_id, merchant_id)
+    payment = _lock_payment(session, payment_id, merchant_id, lock_timeout_ms)
     available = payment.amount_paise - payment.refunded_paise
     requested = available if amount_paise is None else amount_paise
 
@@ -168,8 +188,13 @@ def get_payment(
 # ---------------------------------------------------------------- helpers
 
 
-def _lock_payment(session: Session, payment_id: uuid.UUID, merchant_id: uuid.UUID) -> Payment:
+def _lock_payment(
+    session: Session, payment_id: uuid.UUID, merchant_id: uuid.UUID, lock_timeout_ms: int
+) -> Payment:
     """SELECT ... FOR UPDATE the merchant's payment, or 404.
+
+    Waits at most ``lock_timeout_ms`` for another transaction holding the row,
+    then raises 55P03 (a ``DBAPIError``, on purpose: see the module docstring).
 
     Filtering by merchant_id in the WHERE (not after loading) means we never
     lock another merchant's row, and "not yours" looks exactly like "doesn't
@@ -177,12 +202,13 @@ def _lock_payment(session: Session, payment_id: uuid.UUID, merchant_id: uuid.UUI
     populate_existing: if this Session already held the object, overwrite it
     with the row as read under the lock, not a stale copy.
     """
-    payment = session.scalars(
-        select(Payment)
-        .where(Payment.id == payment_id, Payment.merchant_id == merchant_id)
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    ).one_or_none()
+    with local_lock_timeout(session, lock_timeout_ms):
+        payment = session.scalars(
+            select(Payment)
+            .where(Payment.id == payment_id, Payment.merchant_id == merchant_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        ).one_or_none()
     if payment is None:
         raise NotFound("payment not found")
     return payment

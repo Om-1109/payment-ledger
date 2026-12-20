@@ -3,8 +3,9 @@
 > 🚧 **Work in progress (Week 3).** Payments, the state machine, idempotency
 > keys and row locking are built and tested against real concurrency.
 > Merchants authenticate with API keys (`Authorization: Bearer sk_...`), and
-> each merchant is rate limited (Redis token bucket). A payment-lock timeout
-> is next. See [docs/design.md](docs/design.md) §12.
+> each merchant is rate limited (Redis token bucket). Requests that wait
+> too long for a busy payment get a retryable `409`. See
+> [docs/design.md](docs/design.md) §12.
 
 A REST API for merchants to authorise, capture, refund and void card-style
 payments, designed so it can never double-charge a customer or lose money,
@@ -90,6 +91,10 @@ Run `make` with no arguments to list every target.
   with the same key returns the stored response (`Idempotent-Replayed: true`)
   and does nothing again; the same key with a different body is `422`.
 - Amounts are integer paise; `100.0` is rejected.
+- If another request holds the same payment for longer than
+  `PAYMENT_LOCK_TIMEOUT_MS` (2 s), capture/refund/void answer `409`
+  `concurrency_conflict` with `Retry-After: 1`. Nothing was done and the
+  `Idempotency-Key` is not used up: retry with the same key.
 - **Rate limit** per merchant: a burst of `RATE_LIMIT_BURST` (20) requests,
   then `RATE_LIMIT_REFILL_PER_S` (10) per second. Every `/v1` request counts,
   GETs and replays included. Over the limit: `429` `rate_limited` with
