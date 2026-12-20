@@ -1,6 +1,6 @@
 # payment-ledger: design
 
-> Status: **work in progress (end of Week 2)**. This doc describes what the
+> Status: **work in progress (end of Week 3)**. This doc describes what the
 > code does *today* and marks planned work as **planned**. If the two ever
 > disagree, the code and its tests win, and this doc has a bug.
 
@@ -18,22 +18,24 @@
     ₹1,000.
   - Two requests touch the same data at the same moment. Without care, one
     update can overwrite the other.
-- **What exists today (Week 3, step 6):**
+- **What exists today (end of Week 3):**
   - accounts, and an append-only double-entry ledger that the database forces
     to balance;
   - payments with a state machine (authorize, capture, refund, void);
   - idempotency keys on every write, and an append-only audit log;
-  - row locking, so concurrent requests on one payment run one at a time;
+  - row locking, so concurrent requests on one payment run one at a time,
+    with a bounded wait (409 `concurrency_conflict` + `Retry-After` past
+    `PAYMENT_LOCK_TIMEOUT_MS`, §10);
   - merchant API keys (`Authorization: Bearer sk_...`, ADR 0004); the
-    merchant comes from the key, never from the request.
+    merchant comes from the key, never from the request;
+  - a rate limit per merchant (Redis token bucket, ADR 0005): `429` +
+    `Retry-After`; if Redis is down, requests are allowed (fail open).
 - **What the tests prove about double charges** (see §11): retried and
   concurrent requests with the same `Idempotency-Key` act once; concurrent
   captures or refunds with *different* keys can't capture twice or refund more
   than was captured.
-- **Rate limited per merchant** (§10, ADR 0005): a Redis token bucket; over
-  the limit is `429` + `Retry-After`. If Redis is down, requests are allowed
-  (fail open).
-- **Not built yet:** retention of old idempotency keys, customer or admin access to the API, per-IP limits.
+- **Not built yet:** retention of old idempotency keys, customer or admin
+  access to the API, per-IP limits.
 - **Out of scope:** real card networks, multiple currencies, FX, payouts to
   banks, partial capture.
 
@@ -483,7 +485,9 @@ transaction:
 ## 11. Testing strategy
 
 - **Unit tests** (`tests/unit`): pure logic, no database: `to_paise`, the
-  state machine, error mapping, the request hash.
+  state machine, error mapping, the request hash, the API key format, the
+  invariant checker (on hand-made broken data), the rate-limit warning
+  throttle, settings and Hypothesis profiles.
 - **Integration tests** (`tests/integration`): a real **Postgres 16** started by
   Testcontainers, with the schema built by the real Alembic migrations.
   - **Why not SQLite or mocks?** Our key rules live in Postgres-only features:
@@ -500,19 +504,61 @@ transaction:
   `threading.Barrier`. Afterwards the tests check the database, not just the
   responses. Thread-level tests use `threading.Event` gates so the interleaving
   is deterministic, not timing-based.
+- **Ledger invariants** (`tests/integration/invariants.py`), checked by both
+  property tests on one REPEATABLE READ snapshot: per payment, entries sum
+  to 0; `refunded_paise` equals the customer's refund credits and the
+  merchant's refund debits; postings match ADR 0003; status agrees with
+  `refunded_paise`; the audit log is one valid chain ending at the status.
+  Globally, all entries sum to 0.
+- **Stateful property test** (`test_payments_stateful.py`): Hypothesis
+  invents sequences of authorize, capture, partial and full refunds and
+  voids through the real API, including moves that must fail (capturing a
+  voided payment, over-refunding, another merchant's payment, amounts of 0
+  or above BIGINT). After every request, the response must match a small
+  in-memory model written from ADR 0003 and the state machine table, not
+  from the service code; after every step, the invariants hold and the DB
+  matches the model. Failures shrink to a minimal sequence.
 - **Concurrent property test** (`test_payments_concurrent_property.py`):
   Hypothesis draws batches of 20-100 operations (authorize, capture, void,
   refunds, GETs, another merchant's capture, replays of the same key) on 1-4
   payments and fires each batch at once against the live server. The test
   doesn't predict which request wins, because that depends on timing. It
   checks what must hold in every order: each reply is an allowed outcome
-  (never a 5xx), replays of a key are byte-identical, the ledger invariants
-  hold, and the replies agree with the DB (one capture/void winner at most,
-  successful refunds add up to `refunded_paise`, one audit row each).
+  (never a 5xx; the retryable 409s `idempotency_key_in_progress` and
+  `concurrency_conflict` are allowed and must have changed nothing), replays
+  of a key are byte-identical, the ledger invariants hold, and the replies
+  agree with the DB (one capture/void winner at most, successful refunds add
+  up to `refunded_paise`, one audit row each).
   - **Limitation:** shrinking is less reliable than in the sequential tests.
     If a failure depends on the interleaving, the same batch can pass on a
     rerun, so the shrunk example may not be minimal. Keep the printed
     example and rerun with `HYPOTHESIS_PROFILE=dev` or `thorough`.
+- **How hard they search:** Hypothesis profiles in
+  `tests/hypothesis_profiles.py`, chosen with `HYPOTHESIS_PROFILE`: `ci`
+  (default, every push), `dev`, and `thorough` (about 10,000 sequential and
+  10,000 concurrent operations). A recorded `thorough` run is below.
+- **Recorded `thorough` run** (2026-12-20, commit `5ba7be9`, Hypothesis
+  6.177.1, Python 3.12, WSL2 + Docker, 12 cores; all passed, 6 min 5 s wall
+  clock):
+  - **Stateful:** 10,411 checked API calls in 2 min 48 s: 1,386 authorizes;
+    captures 391 ok / 848 `invalid_transition` / 582 `not_found`; voids
+    576 / 936 / 598; refunds 341 partial + 288 full ok, 2,964
+    `invalid_transition`, 76 `refund_exceeds_available`, 561 `not_found`;
+    864 GETs; every `not_found` was another merchant's payment or an
+    unknown id. Plus 200 invalid
+    authorize amounts, all rejected with nothing created.
+  - **Concurrent:** 166 batches, 10,541 operations in 3 min 10 s; batch sizes
+    20-100 (44 batches at 20, 56 at 100), 1-4 targets (45/37/29/55). Winners:
+    122 captures, 112 voids, 341 refunds (and 122 replays that got the
+    same 200 back, byte for byte); 1,435
+    foreign captures all 404; 1,603 mid-storm GETs all consistent. Zero
+    `concurrency_conflict` and zero `idempotency_key_in_progress`: at 2 s
+    nothing waited that long on this machine (the branch was exercised by
+    hand with a 1 ms timeout, §10).
+  - Reproduce: the `HYPOTHESIS_PROFILE=thorough` command in the README.
+- **Auth and rate-limit guards:** two tests walk the OpenAPI schema, so a
+  route added later without auth (401) or without the rate limit (429) fails
+  the build.
 - **Do the tests catch real bugs?** Two bugs were planted on purpose (a wrong
   full-refund amount, and the payment row lock removed) and caught; the
   failing tests and shrunk examples are recorded in
@@ -530,7 +576,6 @@ transaction:
 
 ## 12. Open questions and future work
 
-- **Week 3 (remaining):** docs pass and a recorded `thorough` property run.
 - Per-IP limits in front of auth; `RateLimit-*` headers (ADR 0005).
 - **Week 4:** deployment, k6 load tests, Prometheus/Grafana.
 - Retention job for old idempotency keys.

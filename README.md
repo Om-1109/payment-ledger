@@ -66,6 +66,8 @@ curl -s localhost:8000/v1/accounts/$M/balance -H "$AUTH"  # 30000: got Rs 500, r
 make test        # all tests; integration tests start their own Postgres container (needs Docker)
 make test-unit   # unit tests only, no Docker
 make check       # what CI runs: ruff, mypy --strict, all tests
+# deep property-test run (~10,000 operations each; see design.md §11):
+HYPOTHESIS_PROFILE=thorough uv run pytest -s tests/integration/test_payments_stateful.py tests/integration/test_payments_concurrent_property.py
 ```
 
 Run `make` with no arguments to list every target.
@@ -118,9 +120,31 @@ Against a real server and a real Postgres (`tests/integration/test_concurrency.p
 - An unbalanced ledger write fails at COMMIT and the client gets an error,
   never a `2xx`.
 
+Property tests ([Hypothesis](https://hypothesis.readthedocs.io/), real API, real Postgres):
+
+- **Stateful:** random sequences of payment operations, including ones that
+  must fail, checked against a small model after every request; ledger
+  invariants (entries sum to zero, refunds match the ledger, postings,
+  status, audit chain) checked after every step.
+- **Concurrent:** random batches of 20–100 operations fired at once at a live
+  server; whatever the interleaving, every reply is an allowed outcome and
+  the invariants hold.
+- Two planted bugs (a wrong refund amount, the row lock removed) are caught:
+  [docs/testing-demos.md](docs/testing-demos.md).
+
+Auth, rate limit and lock timeout:
+
+- Every route except `/health` refuses a request without a valid key (`401`)
+  and is rate limited (`429`): checked by walking the OpenAPI schema.
+- A `401`, a `429` and a lock-timeout `409` never use up an `Idempotency-Key`:
+  the same key works afterwards.
+- With Redis down (refused or hung), requests still succeed, with one
+  throttled warning.
+
 ## Docs
 
 - [Design](docs/design.md): data model, double-entry, state machine, idempotency, locking, errors, testing
+- [Testing demos](docs/testing-demos.md): planted bugs and the tests that caught them
 - [ADR 0001](docs/decisions/0001-integer-paise.md): store money as integer paise
 - [ADR 0002](docs/decisions/0002-idempotency-keys.md): idempotency keys claimed in the request's own transaction
 - [ADR 0003](docs/decisions/0003-ledger-postings.md): ledger postings for authorize, capture, refund and void

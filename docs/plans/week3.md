@@ -1,6 +1,6 @@
 # Week 3 plan: property tests, API-key auth, Redis rate limiting, lock timeout
 
-- **Status:** steps 1–9 done, step 10 next.
+- **Status:** Week 3 done (steps 1–10).
 - **Updated:** 2026-12-20
 - **How we work** (CLAUDE.md): one step at a time. After each step: 3–5 bullets
   on what and why, a command to verify, a Conventional Commit message, then
@@ -264,7 +264,15 @@
    ~2 s; `ROLLBACK`, retry with the same key -> 200.
 
    **Commit:** `feat(payments): time out waiting for the payment row lock (409 + Retry-After)`
-10. **Docs:** design.md, README, CLAUDE.md, claiming only what tests prove.
+10. **Done.** design.md: status, "what exists today", §11 now covers the
+    invariants, the stateful test, profiles, the guard tests, and the
+    recorded `thorough` run (10,411 sequential + 10,541 concurrent ops,
+    6 min 5 s, all passed; no retryable 409s at the real 2 s timeout).
+    README: what the tests prove (property tests, auth/rate-limit/lock
+    timeout), the `thorough` command, links to the testing demos. Checked
+    claims against the code (strict ints incl. `true`, 2^53 + 1, 20
+    state-machine pairs, CI on push + PR). Original plan:
+    **Docs:** design.md, README, CLAUDE.md, claiming only what tests prove.
     Record a `HYPOTHESIS_PROFILE=thorough` run (counts and time).
 
 ## Lessons from steps 1–4 (keep in mind)
