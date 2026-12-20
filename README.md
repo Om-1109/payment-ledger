@@ -20,7 +20,7 @@ Prerequisites: [uv](https://docs.astral.sh/uv/), Docker (with Compose) and `make
 
 ```bash
 make setup     # create .env from .env.example, install dependencies
-make up        # start Postgres 16 and wait until it's healthy
+make up        # start Postgres 16 and Redis 7, wait until both are healthy
 make migrate   # create the tables and ledger triggers
 make run       # API on http://localhost:8000 (interactive docs at /docs)
 ```

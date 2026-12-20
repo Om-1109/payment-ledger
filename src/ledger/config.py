@@ -22,6 +22,16 @@ class Settings(BaseSettings):
     # Idempotency-Key before answering 409 (ADR 0002).
     idempotency_wait_ms: int = Field(default=2000, ge=1, le=30_000)
 
+    # Rate limiting (Week 3): a token bucket per merchant, kept in Redis.
+    redis_url: str = "redis://localhost:6379/0"
+    # Connect + command timeout. Short on purpose: the limiter protects capacity,
+    # not correctness, so a slow Redis must not slow every request (ADR 0005).
+    redis_timeout_ms: int = Field(default=50, ge=1, le=5_000)
+    # Bucket size = the largest burst a merchant can send at once.
+    rate_limit_burst: int = Field(default=20, ge=1, le=100_000)
+    # Tokens added per second = the sustained request rate allowed.
+    rate_limit_refill_per_s: int = Field(default=10, ge=1, le=100_000)
+
 
 @lru_cache
 def get_settings() -> Settings:

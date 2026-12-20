@@ -21,7 +21,7 @@ decisions as you go**. Design: `docs/design.md`; decisions: `docs/decisions/`.
 Python 3.12 · FastAPI · Pydantic v2 · PostgreSQL 16 (Docker Compose) ·
 SQLAlchemy 2.1 (typed `Mapped[...]`, sync, psycopg 3) · Alembic · uv · ruff ·
 mypy --strict · pytest · Testcontainers · Hypothesis · GitHub Actions.
-Later weeks only: Redis rate limiting, k6, Prometheus/Grafana, deploy.
+Redis 7 (redis-py, sync) for rate limiting. Later weeks only: k6, Prometheus/Grafana, deploy.
 
 ## Non-negotiable rules
 - **Money is integer paise**: `BIGINT` columns named `*_paise`, `int` in Python,
@@ -70,6 +70,8 @@ Later weeks only: Redis rate limiting, k6, Prometheus/Grafana, deploy.
 - `src/ledger/models/`: SQLAlchemy models; import new models in `models/__init__.py`.
 - `src/ledger/db/session.py`: engine, session factory, `get_session` dependency.
 - `src/ledger/main.py`: `create_app(settings)` factory (run with `--factory`).
+- `src/ledger/ratelimit.py`: Redis token bucket (one Lua script, Redis `TIME`) and
+  `make_redis()`. Not wired into requests until Week 3 step 8.
 - `alembic/versions/`: hand-written migrations, ids `0001`, `0002`, ... (`--rev-id`).
 - `tests/unit/` (no DB), `tests/integration/` (auto-marked `integration`).
 
@@ -104,5 +106,9 @@ uv run alembic check                                     # models vs DB drift mu
   only fires on real COMMIT; the ledger can't be deleted from).
 - pytest runs with `filterwarnings = error`: fix deprecations, don't silence them.
   (Example: `TestClient` needs `httpx2`, not `httpx`.)
-- Testcontainers import: `testcontainers.community.postgres`.
+- Testcontainers imports: `testcontainers.community.postgres`, `testcontainers.community.redis`.
+- Build Redis clients with `make_redis()`: 50 ms timeouts and **retries off**
+  (redis-py 6+ retries 3x with backoff by default, which multiplies outage latency).
+- Timing tests against Redis take their bounds from Redis `TIME` read around the
+  calls, never from sleep lengths, so slow runners can't make them flaky.
 - CI uses `uv sync --locked`: commit `uv.lock` with any dependency change.

@@ -13,7 +13,7 @@ setup: ## First-time setup: create .env from the example (if missing), install d
 	@test -f .env || (cp .env.example .env && echo "created .env from .env.example")
 	uv sync
 
-up: ## Start Postgres and wait until it is healthy
+up: ## Start Postgres and Redis and wait until they are healthy
 	docker compose up -d --wait
 
 down: ## Stop Postgres (data is kept in the pgdata volume)

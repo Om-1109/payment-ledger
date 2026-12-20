@@ -1,6 +1,6 @@
 # Week 3 plan: property tests, API-key auth, Redis rate limiting, lock timeout
 
-- **Status:** steps 1–6 done, step 7 next.
+- **Status:** steps 1–7 done, step 8 next.
 - **Updated:** 2026-12-20
 - **How we work** (CLAUDE.md): one step at a time. After each step: 3–5 bullets
   on what and why, a command to verify, a Conventional Commit message, then
@@ -96,7 +96,13 @@
    query. Missing or wrong key -> 401 + `WWW-Authenticate: Bearer`, in our
    error shape. The actor comes from the key. Update `PaymentsClient` and all
    tests. Another merchant's payment stays 404. D2 rules for `/v1/accounts`.
-7. **Redis + token bucket.** Redis in docker-compose (localhost only); settings
+7. **Done.** `src/ledger/ratelimit.py` (Lua, Redis `TIME`, integer
+   micro-tokens), `make_redis()` with 50 ms timeouts and retries off (redis-py
+   6+ retries 3x by default). Timing tests take their bounds from Redis
+   `TIME`, so a slow runner can't make them flaky (10/10 normal, 5/5 with all
+   cores busy). A naive GET/SET bucket let 100/100 parallel requests through
+   a 20-token bucket (demo, not committed). Original plan:
+   **Redis + token bucket.** Redis in docker-compose (localhost only); settings
    + `.env.example`; a Lua token bucket that uses Redis `TIME` (no clock skew
    between app servers), atomic. Tests with Testcontainers Redis: burst,
    refill, atomic under parallel calls. Commit `uv.lock`.

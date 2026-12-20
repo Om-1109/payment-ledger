@@ -21,6 +21,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine, create_engine, insert
 from sqlalchemy.orm import Session
 from testcontainers.community.postgres import PostgresContainer
+from testcontainers.community.redis import RedisContainer
 
 from ledger.config import Settings
 from ledger.main import create_app
@@ -49,6 +50,14 @@ def database_url() -> Iterator[str]:
         cfg.set_main_option("sqlalchemy.url", url)
         command.upgrade(cfg, "head")
         yield url
+
+
+@pytest.fixture(scope="session")
+def redis_url() -> Iterator[str]:
+    """A throwaway Redis 7 (same image as docker-compose), started only if a test asks."""
+    with RedisContainer("redis:7-alpine") as container:
+        host = container.get_container_host_ip()
+        yield f"redis://{host}:{container.get_exposed_port(6379)}/0"
 
 
 @pytest.fixture(scope="session")

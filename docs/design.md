@@ -409,6 +409,25 @@ transaction:
 - **Planned:** a lock timeout for the payment row lock (today a request waits
   for it as long as the holder takes).
 
+### Rate limiting (built; enforced from Week 3 step 8, **planned**)
+
+- `src/ledger/ratelimit.py`: one **token bucket per merchant** in Redis
+  (docker-compose, localhost only, persistence off: bucket state is
+  disposable). Defaults: a burst of 20, refilling 10/s (`RATE_LIMIT_*`).
+- **Atomic:** read, refill, take and write run as one Lua script, so parallel
+  requests can't spend the same token. Tested: 100 threads against a
+  20-token bucket get 20 through; a naive GET-then-SET version let all 100
+  through (demo, not committed).
+- **One clock:** the script uses Redis `TIME`, never the app servers' clocks,
+  so servers with slightly different clocks still agree on refills.
+- **Exact:** integer micro-tokens and microseconds, formatted with `%.0f`
+  (Lua's default number formatting would round a 16-digit timestamp).
+- **Fails fast:** 50 ms connect/command timeout and no client retries
+  (redis-py retries 3 times by default). Tested against a server that
+  accepts and never answers: one connection, `TimeoutError` in well under a
+  second. What a request does when Redis fails (fail open, D3/ADR 0005) is
+  step 8.
+
 ## 11. Testing strategy
 
 - **Unit tests** (`tests/unit`): pure logic, no database: `to_paise`, the
@@ -459,8 +478,8 @@ transaction:
 
 ## 12. Open questions and future work
 
-- **Week 3 (remaining):** rate limiting with Redis, a timeout on the payment
-  row lock.
+- **Week 3 (remaining):** enforce the rate limit on requests (429 +
+  `Retry-After`, fail open), a timeout on the payment row lock.
 - **Week 4:** deployment, k6 load tests, Prometheus/Grafana.
 - Retention job for old idempotency keys.
 - Partial capture, fees, holds (ADR 0003, "When to revisit").

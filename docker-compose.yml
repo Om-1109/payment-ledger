@@ -1,5 +1,5 @@
-# Local development database. Tests do NOT use this: they start their own
-# throwaway Postgres via Testcontainers.
+# Local development services. Tests do NOT use these: they start their own
+# throwaway Postgres and Redis via Testcontainers.
 services:
   db:
     image: postgres:16-alpine
@@ -18,6 +18,20 @@ services:
       timeout: 3s
       retries: 15
       start_period: 5s
+
+  # Rate-limit buckets only (Week 3). The state is disposable: after a restart
+  # every merchant simply starts with a full bucket, so persistence is off.
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"  # localhost only, not your LAN
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
 
 volumes:
   pgdata:
