@@ -64,6 +64,10 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
       REDIS_URL: redis://redis:6379/0
+      # Overridable from the shell for the benchmark's big idempotency storms
+      # (loadtest/bench.sh); 20 = the app's default. Compose reads .env too,
+      # so a value set there still wins over the default.
+      RATE_LIMIT_BURST: ${RATE_LIMIT_BURST:-20}
     ports:
       # Same port as `make run`: run one or the other, or set API_PORT.
       - "127.0.0.1:${API_PORT:-8000}:8000"
@@ -126,6 +130,9 @@ services:
       BASE_URL: http://api:8000
     volumes:
       - ./loadtest:/scripts:ro
+      # Raw k6 summaries (--summary-export=/out/<run>.json), committed.
+      # BENCH_OUT points it elsewhere for a smoke run (loadtest/bench.sh).
+      - ${BENCH_OUT:-./docs/benchmarks/raw}:/out
 
 volumes:
   pgdata:

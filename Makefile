@@ -3,7 +3,7 @@
 # always run the underlying command directly.
 
 .DEFAULT_GOAL := help
-.PHONY: help setup up down migrate run image stack seed k6-mix k6-storm check-invariants test test-unit lint fmt typecheck check
+.PHONY: help setup up down migrate run image stack seed k6-mix k6-storm bench-ramp bench check-invariants test test-unit lint fmt typecheck check
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | \
@@ -35,13 +35,21 @@ seed: ## Seed load-test merchants (MERCHANTS=100 CUSTOMERS=5) -> loadtest/keys.j
 	uv run python -m loadtest.seed --merchants $(or $(MERCHANTS),100) --customers $(or $(CUSTOMERS),5)
 
 # k6 runs as your uid: keys.json is mode 0600, so the image's own user can't read it.
-K6 = docker compose run --rm --user "$$(id -u):$$(id -g)" -e VUS -e DURATION -e THINK_MS -e MERCHANT k6
+K6 = docker compose run --rm --user "$$(id -u):$$(id -g)" -e VUS -e DURATION -e THINK_MS -e MERCHANT \
+	-e EXECUTOR -e RATE -e MAX_VUS -e BURST -e REFILL_PER_S k6
 
 k6-mix: ## Mixed workload against `make stack` (VUS=10 DURATION=30s THINK_MS=0)
 	$(K6) run mix.js
 
 k6-storm: ## One Idempotency-Key, VUS=20 concurrent requests: exactly one payment
 	$(K6) run storm.js
+
+bench-ramp: ## Benchmark phase 1 (~7 min): stepped ramp, prints capacity -> docs/benchmarks/raw/
+	loadtest/bench.sh ramp
+
+bench: ## Benchmark phase 2 (~10 min): mix at 50/90/150% of CAPACITY (it/s), limiter, storms
+	@test -n "$(CAPACITY)" || (echo "usage: make bench CAPACITY=<it/s from make bench-ramp>" && exit 2)
+	loadtest/bench.sh run $(CAPACITY)
 
 check-invariants: ## Check every payment + the ledger sum in the running stack (read-only; ARGS="--merchant-id <uuid>")
 	docker compose exec api python -m ledger.cli check-invariants $(ARGS)

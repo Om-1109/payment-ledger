@@ -27,3 +27,7 @@ htmlcov/
 # Load-test keys (real API keys for the local DB)
 loadtest/keys.json
 loadtest/keys.json.tmp
+loadtest/storm-keys.json
+loadtest/storm-keys.json.tmp
+loadtest/limit-keys.json
+loadtest/limit-keys.json.tmp

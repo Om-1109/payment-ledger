@@ -13,10 +13,15 @@
 //
 // k6 has no threading.Barrier: setup() picks a start time a little in the
 // future and every VU sleeps until then. VUS defaults to 20 = the rate-limit
-// burst, so every request reaches the idempotency code; the replays wait
-// until the bucket has refilled (10 tokens/s). Bigger storms: step 4.
+// burst, so every request reaches the idempotency code.
 //
-// Env: VUS (default 20), MERCHANT (index into keys.json, default 0).
+// Bigger storms need a bigger burst, or most requests get 429 before the
+// idempotency code runs (correct, but not a test of idempotency). The bench
+// restarts the API with RATE_LIMIT_BURST=1000 for them and passes the same
+// BURST here, so the replays only wait for the refill they really need.
+//
+// Env: VUS (default 20), MERCHANT (index into keys.json, default 0),
+// BURST / REFILL_PER_S (must match the API's RATE_LIMIT_*; default 20 / 10).
 
 import { check } from 'k6';
 import { Counter } from 'k6/metrics';
@@ -25,12 +30,14 @@ import {
 } from './lib.js';
 
 const VUS = Number(__ENV.VUS || 20);
+const BURST = Number(__ENV.BURST || 20);
+const REFILL_PER_S = Number(__ENV.REFILL_PER_S || 10);
 const IDEMPOTENCY_WAIT_MS = 2000; // the API's IDEMPOTENCY_WAIT_MS default
 const created = new Counter('storm_created');
 
 export const options = {
   scenarios: {
-    storm: { executor: 'per-vu-iterations', vus: VUS, iterations: 1, maxDuration: '60s' },
+    storm: { executor: 'per-vu-iterations', vus: VUS, iterations: 1, maxDuration: '120s' },
   },
   thresholds: {
     checks: ['rate==1'],
@@ -52,9 +59,12 @@ export function setup() {
   const customer = acc.json('id');
   const startAt = Date.now() + 3000; // time for every VU to be ready and waiting
   // Replays after the slowest waiter has given up (IDEMPOTENCY_WAIT_MS) and
-  // after the bucket has refilled VUS tokens.
-  const replayAt = startAt + Math.max(IDEMPOTENCY_WAIT_MS, (VUS / 10) * 1000) + 2000;
-  console.log(`storm: ${VUS} VUs, merchant ${m.merchant_id}, customer ${customer}`);
+  // after the bucket holds VUS tokens again: storm + replays need 2*VUS (+1
+  // for the setup call above); BURST of them are there from the start.
+  const refillMs = (Math.max(0, 2 * VUS + 1 - BURST) / REFILL_PER_S) * 1000;
+  const replayAt = startAt + Math.max(IDEMPOTENCY_WAIT_MS, refillMs) + 2000;
+  // The bench script greps this line for the customer id (DB check).
+  console.log(`storm: ${VUS} VUs, burst ${BURST}, merchant ${m.merchant_id}, customer ${customer}`);
   return {
     customer, startAt, replayAt, key: `storm-${runId()}`,
     body: { customer_id: customer, amount_paise: 12345 },
