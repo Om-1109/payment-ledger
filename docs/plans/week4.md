@@ -1,0 +1,81 @@
+# Week 4 plan: metrics, load test, deploy, public demo, v1.0.0
+
+- **Status:** step 1 done; waiting for "next".
+- **Updated:** 2026-12-20
+- **How we work** (CLAUDE.md): one step at a time. After each step: 3–5 bullets
+  on what and why, a command to verify, a Conventional Commit message, then
+  stop and wait for "next".
+- **Not this project** (future work only): webhooks, multi-currency,
+  reconciliation job.
+
+## Approved decisions
+
+- **D1 /metrics: unauthenticated locally, `METRICS_TOKEN` on the public
+  deploy.** Never rate limited (a scraper must not be throttled by a
+  merchant's bucket, and it has no merchant). Labels use route templates
+  (`/v1/payments/{payment_id}`), never raw paths, so no ids leak and the
+  number of series is bounded; unmatched paths share one label. If
+  `METRICS_TOKEN` is set, `/metrics` needs `Authorization: Bearer <token>`;
+  if unset, it is open. Open metrics leak traffic volume and error rates, not
+  money or customer data, which is fine on localhost but not on the internet.
+- **D2 Plain `prometheus-client`** + our own small ASGI middleware (not
+  `prometheus-fastapi-instrumentator`): one small dependency, and we pick the
+  labels and buckets. One registry per app (tests build many apps). Metrics
+  live in process memory: the deploy runs one uvicorn worker; how the local
+  benchmark runs several workers (Prometheus multiprocess mode) is settled in
+  step 4.
+- **D3 Hosting: strictly $0.** Mixing providers (e.g. free Postgres and free
+  Redis from different services) is fine; cold starts are acceptable. The
+  comparison must say whether each option needs a card. Prices and limits are
+  checked on the live sites in step 5 and quoted with the date checked.
+- **D4 Public demo: one shared demo merchant** whose key is published, with
+  its own strict per-merchant rate limit. Needs a per-merchant override:
+  migration **0006** (0005 is `api_keys`) + a CLI flag.
+- **D5 Benchmarks: 100 seeded merchants, real rate limit (burst 20, 10/s
+  each), on this machine** (12 CPUs, 7 GB RAM, WSL2, everything in local
+  Docker). The deployed free tier gets only a small smoke run, reported
+  separately.
+
+## Steps
+
+0. **Done.** Save this plan.
+1. **Done.** **Metrics.** `src/ledger/metrics.py` + a pure ASGI middleware:
+   - `http_requests_total` and `http_request_duration_seconds` (histogram) by
+     method, route template and status; `/metrics` itself not counted;
+   - `ledger_error_responses_total{status,code}` (409s by code, 429s, ...);
+   - `ledger_rate_limit_fail_open_total`;
+   - DB pool gauges read from `engine.pool` at scrape time;
+   - `GET /metrics`: no merchant auth, no rate limit, optional
+     `METRICS_TOKEN`. Tests for all of the above; ADR 0006.
+2. **Container + observability.** `Dockerfile` (multi-stage uv, non-root, the
+   same image for local and deploy). Compose: `api`, Prometheus, Grafana
+   (profile), provisioned datasource and a dashboard JSON in `observability/`
+   (requests/s, p50/p95/p99, error rate, 429s).
+3. **Load-test kit** (`loadtest/`): seed CLI (N merchants + customers, keys
+   to a gitignored file), `mix.js` (authorize/capture/refund/GET, weights
+   stated), `storm.js` (one idempotency key, many VUs: exactly one payment).
+   k6 runs from the `grafana/k6` image.
+4. **Benchmark + invariants.** Stated VU levels; requests/s, p50/p95/p99,
+   error rate split 409/429/5xx. `ledger.cli check-invariants` (reusing the
+   `tests/integration/invariants.py` logic) after every run.
+   `docs/benchmarks.md`: machine, versions, commands, raw k6 summaries.
+5. **Deploy.** Fly.io vs Railway vs Render (+ free Postgres/Redis providers)
+   at $0, card or no card; recommend one (ADR 0007). Platform config,
+   migrations as a release step, health check on `/health` (DB only: Redis
+   down = fail open, so it must not fail the check). `docs/runbook.md`
+   (deploy, rollback, rotate a key, what to check when things break). A
+   "you do" list: accounts, secrets, first deploy. Claude never sees
+   credentials.
+6. **Public demo** (D4): migration 0006, CLI flag, tests, docs with risks.
+7. **README v1:** live URL, measured numbers only, Mermaid architecture
+   diagram, run locally, what the tests prove. design.md §12 updated.
+8. **Release:** version 1.0.0, `docs/releases/v1.0.0.md`, local annotated
+   tag `v1.0.0`. The user pushes it.
+
+## Risks
+
+- Free tiers change often; step 5 quotes what was checked and when.
+- WSL2 Docker networking can skew local numbers: warm-up run, and say so in
+  benchmarks.md.
+- A shared demo key means demo data is visible to every demo user, and the
+  append-only ledger only grows.
