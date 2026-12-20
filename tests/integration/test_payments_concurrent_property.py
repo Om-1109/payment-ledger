@@ -56,11 +56,12 @@ from hypothesis import given, note, settings
 from hypothesis import strategies as st
 from sqlalchemy import Engine, func, select
 
+from ledger.invariants import Entry, PaymentRow, payment_problems
 from ledger.models import EntryKind, Payment
 from ledger.services.state_machine import PaymentStatus
 from tests.hypothesis_profiles import concurrent_ops
 from tests.integration.conftest import Merchant, create_customer, create_merchant
-from tests.integration.invariants import Entry, PaymentRow, assert_invariants, payment_problems
+from tests.integration.invariants import assert_invariants
 from tests.integration.live_server import TIMEOUT_S, Reply, serve, storm
 from tests.integration.payments_client import PaymentsClient, new_key
 

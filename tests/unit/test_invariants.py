@@ -11,9 +11,7 @@ from dataclasses import replace
 
 import pytest
 
-from ledger.models import EntryKind
-from ledger.services.state_machine import PaymentStatus
-from tests.integration.invariants import (
+from ledger.invariants import (
     Entry,
     Move,
     PaymentRow,
@@ -22,6 +20,8 @@ from tests.integration.invariants import (
     problems,
     status_problems,
 )
+from ledger.models import EntryKind
+from ledger.services.state_machine import PaymentStatus
 
 S = PaymentStatus
 CAP, REF = EntryKind.CAPTURE, EntryKind.REFUND
