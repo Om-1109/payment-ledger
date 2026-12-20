@@ -408,6 +408,10 @@ transaction:
     If a failure depends on the interleaving, the same batch can pass on a
     rerun, so the shrunk example may not be minimal. Keep the printed
     example and rerun with `HYPOTHESIS_PROFILE=dev` or `thorough`.
+- **Do the tests catch real bugs?** Two bugs were planted on purpose (a wrong
+  full-refund amount, and the payment row lock removed) and caught; the
+  failing tests and shrunk examples are recorded in
+  [`testing-demos.md`](testing-demos.md).
 - **What the DB tests prove:**
   - an unbalanced insert fails at COMMIT, and nothing is saved;
   - UPDATE, DELETE and TRUNCATE on the ledger and the audit log are rejected;

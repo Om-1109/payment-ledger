@@ -1,6 +1,6 @@
 # Week 3 plan: property tests, API-key auth, Redis rate limiting, lock timeout
 
-- **Status:** steps 1–3 done, step 4 next.
+- **Status:** steps 1–4 done, step 5 next.
 - **Updated:** 2026-12-20
 - **How we work** (CLAUDE.md): one step at a time. After each step: 3–5 bullets
   on what and why, a command to verify, a Conventional Commit message, then
@@ -70,7 +70,10 @@
    one of the allowed outcomes, then the invariants. The test app needs a
    bigger DB pool. Note in the docs that shrinking is less reliable when the
    outcome depends on timing.
-4. **Bug demo, not committed.** Make a full refund post the whole amount
+4. **Done.** Recorded in `docs/testing-demos.md`. Both bugs were caught.
+   Correction: bug A is *not* caught only by the invariant; three Week 2
+   example tests catch it too. Original plan:
+   **Bug demo, not committed.** Make a full refund post the whole amount
    instead of what's left. Entries still balance and the CHECKs pass, so only
    the invariant catches it. Show the shrunk failing example, restore the
    code, and record the output in the docs. Optionally also remove `FOR UPDATE`
@@ -97,7 +100,7 @@
 10. **Docs:** design.md, README, CLAUDE.md, claiming only what tests prove.
     Record a `HYPOTHESIS_PROFILE=thorough` run (counts and time).
 
-## Lessons from steps 1–3 (keep in mind)
+## Lessons from steps 1–4 (keep in mind)
 
 - Hypothesis replays an example by repeating its choices. Anything picked with
   `sampled_from` must come out in the same order every run: use creation
@@ -111,6 +114,11 @@
 - Hypothesis favours small integers and doesn't promise to hit the ends of a
   range. If a branch needs a big value, scale the scenario down (100-paise
   payments) or add the ends explicitly (`| st.sampled_from([lo, hi])`).
+- Under concurrency, Hypothesis shrinks poorly (39–100 ops kept, or
+  `FlakyFailure`): the bug needs many racing requests, and removing some
+  changes the timing. Read the violation messages, not the example.
+- Before a "does the test catch it" run, clear `.hypothesis/`, or a saved
+  failure is replayed first and the result says nothing about detection.
 
 ## Risks
 
