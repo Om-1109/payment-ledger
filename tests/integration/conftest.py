@@ -69,7 +69,9 @@ def engine(database_url: str) -> Iterator[Engine]:
 
 @pytest.fixture
 def client(database_url: str) -> Iterator[TestClient]:
-    app = create_app(Settings(database_url=database_url))
+    # Rate limiting off: tests don't depend on a Redis at localhost:6379, and
+    # never hit 429s. The rate-limit tests turn it on (test_rate_limit_api.py).
+    app = create_app(Settings(database_url=database_url, rate_limit_enabled=False))
     with TestClient(app) as c:  # `with` runs the lifespan (engine setup/teardown)
         yield c
 

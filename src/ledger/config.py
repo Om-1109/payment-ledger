@@ -22,7 +22,9 @@ class Settings(BaseSettings):
     # Idempotency-Key before answering 409 (ADR 0002).
     idempotency_wait_ms: int = Field(default=2000, ge=1, le=30_000)
 
-    # Rate limiting (Week 3): a token bucket per merchant, kept in Redis.
+    # Rate limiting (Week 3, ADR 0005): a token bucket per merchant, kept in
+    # Redis. False = no Redis client and no Redis calls at all (test apps).
+    rate_limit_enabled: bool = True
     redis_url: str = "redis://localhost:6379/0"
     # Connect + command timeout. Short on purpose: the limiter protects capacity,
     # not correctness, so a slow Redis must not slow every request (ADR 0005).

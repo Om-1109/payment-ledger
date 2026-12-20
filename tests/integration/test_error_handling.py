@@ -59,7 +59,7 @@ def _add_test_routes(app: FastAPI) -> None:
 
 @pytest.fixture
 def test_client(database_url: str) -> Iterator[TestClient]:
-    app = create_app(Settings(database_url=database_url))
+    app = create_app(Settings(database_url=database_url, rate_limit_enabled=False))
     _add_test_routes(app)
     with TestClient(app) as c:
         yield c

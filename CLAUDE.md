@@ -53,7 +53,8 @@ Redis 7 (redis-py, sync) for rate limiting. Later weeks only: k6, Prometheus/Gra
   dependency's teardown: a 2xx must never be sent for something that failed to commit.
   The only other transaction is the auth lookup (`api/auth.py`): read-only, and
   committed before the write transaction starts.
-- **Auth:** every `/v1` router has `dependencies=[REQUIRE_MERCHANT]`; handlers that
+- **Auth + rate limit:** every `/v1` router has
+  `dependencies=[REQUIRE_MERCHANT, RATE_LIMIT]` (ADR 0005); handlers that
   need the caller take `MerchantDep`. The merchant comes from the API key, never
   from the request. Audit `actor` = `merchant.actor` (`api_key:<key_id>`).
 - **No secrets in the repo**: config comes from env / `.env` (gitignored);
@@ -71,7 +72,8 @@ Redis 7 (redis-py, sync) for rate limiting. Later weeks only: k6, Prometheus/Gra
 - `src/ledger/db/session.py`: engine, session factory, `get_session` dependency.
 - `src/ledger/main.py`: `create_app(settings)` factory (run with `--factory`).
 - `src/ledger/ratelimit.py`: Redis token bucket (one Lua script, Redis `TIME`) and
-  `make_redis()`. Not wired into requests until Week 3 step 8.
+  `make_redis()`. `api/ratelimit.py`: the per-merchant dependency, fail open on
+  `redis.RedisError` with a throttled warning.
 - `alembic/versions/`: hand-written migrations, ids `0001`, `0002`, ... (`--rev-id`).
 - `tests/unit/` (no DB), `tests/integration/` (auto-marked `integration`).
 
@@ -107,6 +109,9 @@ uv run alembic check                                     # models vs DB drift mu
 - pytest runs with `filterwarnings = error`: fix deprecations, don't silence them.
   (Example: `TestClient` needs `httpx2`, not `httpx`.)
 - Testcontainers imports: `testcontainers.community.postgres`, `testcontainers.community.redis`.
+- Test apps run with `rate_limit_enabled=False` (the `client` fixture,
+  `live_server.serve()`), so tests never need a Redis at localhost:6379. Only
+  rate-limit tests turn it on, against Testcontainers Redis.
 - Build Redis clients with `make_redis()`: 50 ms timeouts and **retries off**
   (redis-py 6+ retries 3x with backoff by default, which multiplies outage latency).
 - Timing tests against Redis take their bounds from Redis `TIME` read around the

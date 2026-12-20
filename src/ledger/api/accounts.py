@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, status
 from sqlalchemy.orm import Session
 
 from ledger.api.auth import REQUIRE_MERCHANT, MerchantDep
+from ledger.api.ratelimit import RATE_LIMIT
 from ledger.api.schemas import AccountCreate, AccountOut, BalanceOut
 from ledger.db.session import get_session
 from ledger.models import OwnerType
@@ -22,7 +23,10 @@ from ledger.services.accounts import create_account
 from ledger.services.balance import get_account_balance
 from ledger.services.errors import NotFound
 
-router = APIRouter(prefix="/v1/accounts", tags=["accounts"], dependencies=[REQUIRE_MERCHANT])
+# Auth, then the rate limit (which depends on auth, so it can't run first).
+router = APIRouter(
+    prefix="/v1/accounts", tags=["accounts"], dependencies=[REQUIRE_MERCHANT, RATE_LIMIT]
+)
 
 SessionDep = Annotated[Session, Depends(get_session)]
 

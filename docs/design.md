@@ -30,8 +30,11 @@
   concurrent requests with the same `Idempotency-Key` act once; concurrent
   captures or refunds with *different* keys can't capture twice or refund more
   than was captured.
-- **Not built yet:** rate limiting (Week 3), retention of old idempotency
-  keys, customer or admin access to the API.
+- **Rate limited per merchant** (§10, ADR 0005): a Redis token bucket; over
+  the limit is `429` + `Retry-After`. If Redis is down, requests are allowed
+  (fail open).
+- **Not built yet:** a timeout on the payment row lock (Week 3), retention of
+  old idempotency keys, customer or admin access to the API, per-IP limits.
 - **Out of scope:** real card networks, multiple currencies, FX, payouts to
   banks, partial capture.
 
@@ -261,8 +264,10 @@ accounts 1 ──< api_keys                  (merchant_id)
   touches the write path: a 401 claims no idempotency key, is never stored,
   and a retry with a good key runs for real (tested). A revoke applies to
   every request whose auth lookup starts after it commits.
-  - Order today: auth -> body validation -> write transaction. (Week 3 step 8
-    puts rate limiting between auth and the write transaction.)
+  - Order: **auth -> rate limit -> body validation -> write transaction.**
+    The rate limit (`api/ratelimit.py`) is a router dependency that depends
+    on the authenticated merchant, so it can't run before auth. A 429, like
+    a 401, claims no idempotency key and is never stored (tested).
   - Unknown, malformed and revoked keys all get the same 401, so they can't
     be told apart from outside.
 - **Commit before responding.** The COMMIT happens inside the handler, before
@@ -284,6 +289,7 @@ accounts 1 ──< api_keys                  (merchant_id)
   | --- | --- | --- |
   | No `Authorization: Bearer` | 401 + `WWW-Authenticate: Bearer` | `unauthenticated` |
   | Unknown, malformed or revoked key | 401 + `WWW-Authenticate: Bearer error="invalid_token"` | `unauthenticated` |
+  | Merchant's rate limit used up | 429 + `Retry-After: <s>` | `rate_limited` |
   | Bad body / header / path (incl. a `merchant_id` in the body) | 422 | `validation_error` |
   | Unknown payment, or another merchant's | 404 | `not_found` |
   | State machine says no | 409 | `invalid_transition` |
@@ -317,8 +323,10 @@ accounts 1 ──< api_keys                  (merchant_id)
     entries. Runs under REPEATABLE READ, so the payment and its entries come
     from one snapshot.
   - All four `POST /v1/payments...` endpoints require `Idempotency-Key`.
-  - Every endpoint except `/health` requires a merchant API key. A test walks
-    the OpenAPI schema and checks each one refuses a request without one.
+  - Every endpoint except `/health` requires a merchant API key and is rate
+    limited. Two tests walk the OpenAPI schema: each route must refuse a
+    request without a key (401), and must answer 429 when the bucket is
+    empty.
 
 ## 8. Payment state machine
 
@@ -409,7 +417,31 @@ transaction:
 - **Planned:** a lock timeout for the payment row lock (today a request waits
   for it as long as the holder takes).
 
-### Rate limiting (built; enforced from Week 3 step 8, **planned**)
+### Rate limiting (ADR 0005)
+
+- **Enforced on every `/v1` request**, after auth and before body
+  validation and the write transaction (§7). One bucket per merchant (not
+  per key: more keys must not mean more budget). GETs, replays and invalid
+  bodies take a token too. `/health` is not limited.
+- Empty bucket: `429` `rate_limited`, `Retry-After` = the bucket's exact
+  wait for one token, rounded up to whole seconds (at least 1). Tested: the
+  same key succeeds for real after sleeping `Retry-After`.
+- **Fail open:** any `redis.RedisError` (refused, timeout, error reply) ->
+  the request is allowed. Other exceptions are our bugs and stay 500s.
+  Tested against a dead port and a server that never answers: requests
+  succeed. With fail *closed* swapped in (demo, not committed), those tests
+  fail with 500s.
+- **Throttled warning:** at most one "Redis unavailable, rate limit not
+  applied" warning per 10 s per process; the next one says how many were
+  suppressed. Thread-safe (a lock around the counter).
+- `RATE_LIMIT_ENABLED=false`: no Redis client, no Redis calls (tested with a
+  listening server that sees zero connections). Test apps run with it off,
+  except the rate-limit tests.
+- **Known risk:** requests with bad keys are rejected by auth (one DB lookup)
+  before the limit, so they are never limited. Per-IP limits: **planned**.
+  `RateLimit-*` headers on successful responses: **planned**.
+
+**The bucket** (Week 3 step 7):
 
 - `src/ledger/ratelimit.py`: one **token bucket per merchant** in Redis
   (docker-compose, localhost only, persistence off: bucket state is
@@ -425,8 +457,7 @@ transaction:
 - **Fails fast:** 50 ms connect/command timeout and no client retries
   (redis-py retries 3 times by default). Tested against a server that
   accepts and never answers: one connection, `TimeoutError` in well under a
-  second. What a request does when Redis fails (fail open, D3/ADR 0005) is
-  step 8.
+  second.
 
 ## 11. Testing strategy
 
@@ -478,8 +509,8 @@ transaction:
 
 ## 12. Open questions and future work
 
-- **Week 3 (remaining):** enforce the rate limit on requests (429 +
-  `Retry-After`, fail open), a timeout on the payment row lock.
+- **Week 3 (remaining):** a timeout on the payment row lock.
+- Per-IP limits in front of auth; `RateLimit-*` headers (ADR 0005).
 - **Week 4:** deployment, k6 load tests, Prometheus/Grafana.
 - Retention job for old idempotency keys.
 - Partial capture, fees, holds (ADR 0003, "When to revisit").

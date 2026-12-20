@@ -32,6 +32,7 @@ from ledger.services.errors import (
     Conflict,
     DomainError,
     NotFound,
+    RateLimited,
     Unauthenticated,
     Unprocessable,
 )
@@ -93,6 +94,7 @@ _DOMAIN_STATUS: dict[type[DomainError], int] = {
     NotFound: status.HTTP_404_NOT_FOUND,
     Conflict: status.HTTP_409_CONFLICT,
     Unprocessable: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    RateLimited: status.HTTP_429_TOO_MANY_REQUESTS,
 }
 
 
@@ -110,7 +112,14 @@ def domain_error_spec(exc: DomainError) -> ErrorSpec:
         # RFC 6750: a bare "Bearer" when no token was sent; error="invalid_token"
         # when one was sent but is unknown, malformed or revoked.
         challenge = 'Bearer error="invalid_token"' if exc.invalid_token else "Bearer"
-    return ErrorSpec(domain_status(exc), exc.code, exc.message, www_authenticate=challenge)
+    retry_after = exc.retry_after_s if isinstance(exc, RateLimited) else None
+    return ErrorSpec(
+        domain_status(exc),
+        exc.code,
+        exc.message,
+        retry_after_s=retry_after,
+        www_authenticate=challenge,
+    )
 
 
 def error_body(spec: ErrorSpec) -> dict[str, Any]:

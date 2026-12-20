@@ -323,7 +323,8 @@ def shared_client(database_url: str) -> Iterator[TestClient]:
     are NOT recreated per input. Sharing is safe here: each input creates its
     own accounts, and the client keeps no state between requests.
     """
-    with TestClient(create_app(Settings(database_url=database_url))) as c:
+    settings = Settings(database_url=database_url, rate_limit_enabled=False)
+    with TestClient(create_app(settings)) as c:
         yield c
 
 

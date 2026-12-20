@@ -47,3 +47,17 @@ class Unauthenticated(DomainError):  # noqa: N818
     def __init__(self, message: str, *, invalid_token: bool) -> None:
         super().__init__(message)
         self.invalid_token = invalid_token
+
+
+class RateLimited(DomainError):  # noqa: N818
+    """The merchant's request budget is used up; retry after ``retry_after_s``.
+
+    Like ``Unauthenticated``, raised by an API dependency before the handler,
+    so a 429 never claims an idempotency key and is never stored for replay.
+    """
+
+    code = "rate_limited"
+
+    def __init__(self, message: str, *, retry_after_s: int) -> None:
+        super().__init__(message)
+        self.retry_after_s = retry_after_s

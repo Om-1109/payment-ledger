@@ -57,7 +57,13 @@ def serve(database_url: str, *, pool_size: int) -> Iterator[str]:
     sock.bind(("127.0.0.1", 0))
     port = sock.getsockname()[1]
 
-    settings = Settings(database_url=database_url, db_pool_size=pool_size, db_max_overflow=0)
+    # Rate limiting off: these tests fire hundreds of requests per merchant.
+    settings = Settings(
+        database_url=database_url,
+        db_pool_size=pool_size,
+        db_max_overflow=0,
+        rate_limit_enabled=False,
+    )
     config = uvicorn.Config(
         create_app(settings),
         log_level="warning",

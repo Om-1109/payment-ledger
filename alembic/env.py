@@ -10,7 +10,10 @@ from ledger.models import Base
 
 config = context.config
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    # disable_existing_loggers=False: the tests run migrations in-process,
+    # after the app's modules (and their loggers) exist. The default (True)
+    # would silence every ledger.* logger for the rest of the test session.
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 # Tests inject a URL (Testcontainers) via config; otherwise use DATABASE_URL.
 if not config.get_main_option("sqlalchemy.url"):

@@ -12,7 +12,9 @@ def test_health_ok_when_db_reachable(client: TestClient) -> None:
 
 def test_health_503_when_db_unreachable() -> None:
     # Port 1 on localhost: nothing listens there, so the connection is refused fast.
-    app = create_app(Settings(database_url="postgresql+psycopg://u:p@127.0.0.1:1/none"))
+    app = create_app(
+        Settings(database_url="postgresql+psycopg://u:p@127.0.0.1:1/none", rate_limit_enabled=False)
+    )
     with TestClient(app) as c:
         resp = c.get("/health")
     assert resp.status_code == 503

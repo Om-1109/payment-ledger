@@ -30,6 +30,7 @@ from sqlalchemy.orm import Session
 
 from ledger.api.auth import REQUIRE_MERCHANT, MerchantDep
 from ledger.api.errors import domain_error_spec, error_body
+from ledger.api.ratelimit import RATE_LIMIT
 from ledger.api.schemas import (
     EmptyBody,
     ErrorOut,
@@ -52,7 +53,10 @@ from ledger.services.idempotency import (
     run_idempotent,
 )
 
-router = APIRouter(prefix="/v1/payments", tags=["payments"], dependencies=[REQUIRE_MERCHANT])
+# Auth, then the rate limit (which depends on auth, so it can't run first).
+router = APIRouter(
+    prefix="/v1/payments", tags=["payments"], dependencies=[REQUIRE_MERCHANT, RATE_LIMIT]
+)
 
 SessionDep = Annotated[Session, Depends(get_session)]
 IdempotencyKeyHeader = Annotated[
@@ -66,7 +70,7 @@ IdempotencyKeyHeader = Annotated[
 ]
 
 ERRORS: dict[int | str, dict[str, Any]] = {
-    code: {"model": ErrorOut} for code in (401, 404, 409, 422, 500, 503)
+    code: {"model": ErrorOut} for code in (401, 404, 409, 422, 429, 500, 503)
 }
 
 

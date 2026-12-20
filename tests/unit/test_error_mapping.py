@@ -16,6 +16,7 @@ from ledger.services.errors import (
     Conflict,
     DomainError,
     NotFound,
+    RateLimited,
     Unauthenticated,
     Unprocessable,
 )
@@ -66,6 +67,7 @@ def test_internal_message_never_echoes_db_text() -> None:
         (NotFound("x"), 404),
         (Conflict("x"), 409),
         (Unprocessable("x"), 422),
+        (RateLimited("x", retry_after_s=1), 429),
         (InvalidTransition(PaymentStatus.VOIDED, PaymentAction.CAPTURE), 409),  # via Conflict
         (DomainError("x"), 500),  # unmapped base class: a bug, not the client's fault
     ],
@@ -104,3 +106,18 @@ def test_other_errors_have_no_challenge() -> None:
     spec = domain_error_spec(NotFound("x"))
     assert spec.www_authenticate is None
     assert "WWW-Authenticate" not in error_response(spec).headers
+
+
+def test_rate_limited_is_429_with_retry_after() -> None:
+    spec = domain_error_spec(RateLimited("slow down", retry_after_s=3))
+    assert (spec.status_code, spec.code, spec.retry_after_s) == (429, "rate_limited", 3)
+
+    resp = error_response(spec)
+    assert resp.headers["Retry-After"] == "3"
+    assert "WWW-Authenticate" not in resp.headers
+    body = json.loads(bytes(resp.body))
+    assert body == {"error": {"code": "rate_limited", "message": "slow down"}}
+
+
+def test_other_domain_errors_have_no_retry_after() -> None:
+    assert domain_error_spec(Conflict("x")).retry_after_s is None

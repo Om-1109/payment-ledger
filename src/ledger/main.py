@@ -13,8 +13,10 @@ from fastapi import FastAPI
 
 from ledger.api import accounts, health, payments
 from ledger.api.errors import install_error_handlers
+from ledger.api.ratelimit import RateLimiter
 from ledger.config import Settings, get_settings
 from ledger.db.session import make_engine, make_session_factory
+from ledger.ratelimit import TokenBucket, make_redis
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -29,8 +31,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         app.state.session_factory = make_session_factory(engine)
         app.state.settings = settings
-        yield
-        engine.dispose()  # close pooled connections on shutdown
+        # The client connects lazily, so startup never waits on (or fails
+        # because of) Redis: a Redis outage only means "fail open" (ADR 0005).
+        redis_client = make_redis(settings) if settings.rate_limit_enabled else None
+        app.state.rate_limiter = (
+            RateLimiter(
+                TokenBucket(
+                    redis_client,
+                    capacity=settings.rate_limit_burst,
+                    refill_per_s=settings.rate_limit_refill_per_s,
+                )
+            )
+            if redis_client is not None
+            else None
+        )
+        try:
+            yield
+        finally:
+            if redis_client is not None:
+                redis_client.close()
+            engine.dispose()  # close pooled connections on shutdown
 
     app = FastAPI(title="payment-ledger", version="0.1.0", lifespan=lifespan)
     install_error_handlers(app)

@@ -2,8 +2,9 @@
 
 > 🚧 **Work in progress (Week 3).** Payments, the state machine, idempotency
 > keys and row locking are built and tested against real concurrency.
-> Merchants authenticate with API keys (`Authorization: Bearer sk_...`).
-> Rate limiting is next. See [docs/design.md](docs/design.md) §12.
+> Merchants authenticate with API keys (`Authorization: Bearer sk_...`), and
+> each merchant is rate limited (Redis token bucket). A payment-lock timeout
+> is next. See [docs/design.md](docs/design.md) §12.
 
 A REST API for merchants to authorise, capture, refund and void card-style
 payments, designed so it can never double-charge a customer or lose money,
@@ -89,6 +90,13 @@ Run `make` with no arguments to list every target.
   with the same key returns the stored response (`Idempotent-Replayed: true`)
   and does nothing again; the same key with a different body is `422`.
 - Amounts are integer paise; `100.0` is rejected.
+- **Rate limit** per merchant: a burst of `RATE_LIMIT_BURST` (20) requests,
+  then `RATE_LIMIT_REFILL_PER_S` (10) per second. Every `/v1` request counts,
+  GETs and replays included. Over the limit: `429` `rate_limited` with
+  `Retry-After` (seconds); a 429 never uses up an `Idempotency-Key`. If Redis
+  is down, requests are allowed (fail open) and a warning is logged.
+  `RATE_LIMIT_ENABLED=false` turns it off. See
+  [ADR 0005](docs/decisions/0005-rate-limiting.md).
 - Errors always look like `{"error": {"code": "...", "message": "..."}}`. The
   codes are listed in [design.md §7](docs/design.md#7-request-lifecycle-transactions-and-errors).
 - Interactive docs: http://localhost:8000/docs
@@ -111,6 +119,8 @@ Against a real server and a real Postgres (`tests/integration/test_concurrency.p
 - [ADR 0001](docs/decisions/0001-integer-paise.md): store money as integer paise
 - [ADR 0002](docs/decisions/0002-idempotency-keys.md): idempotency keys claimed in the request's own transaction
 - [ADR 0003](docs/decisions/0003-ledger-postings.md): ledger postings for authorize, capture, refund and void
+- [ADR 0004](docs/decisions/0004-merchant-api-keys.md): merchant API keys, stored as sha256
+- [ADR 0005](docs/decisions/0005-rate-limiting.md): per-merchant rate limiting in Redis, failing open
 
 ## License
 

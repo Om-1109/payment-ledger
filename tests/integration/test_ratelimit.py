@@ -10,7 +10,6 @@ happens.
 """
 
 import math
-import socket
 import threading
 import time
 import uuid
@@ -21,6 +20,7 @@ import redis
 
 from ledger.config import Settings
 from ledger.ratelimit import MICRO, Decision, TokenBucket, make_redis
+from tests.integration.broken_redis import SilentServer, dead_redis_url
 
 MAX_CALLS = 100_000  # safety stop for drain loops
 
@@ -183,44 +183,12 @@ def test_parallel_takes_never_overspend_the_bucket(client: redis.Redis) -> None:
 # ------------------------------------------------------------------ Redis trouble
 
 
-class SilentServer:
-    """Accepts TCP connections and never answers: a hung Redis. Counts connections."""
-
-    def __init__(self) -> None:
-        self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        self.sock.bind(("127.0.0.1", 0))
-        self.sock.listen(16)
-        self.sock.settimeout(0.05)
-        self.port = self.sock.getsockname()[1]
-        self.connections = 0
-        self.held: list[socket.socket] = []
-        self._stop = threading.Event()
-        self._thread = threading.Thread(target=self._accept, daemon=True)
-        self._thread.start()
-
-    def _accept(self) -> None:
-        while not self._stop.is_set():
-            try:
-                conn, _ = self.sock.accept()
-            except TimeoutError:
-                continue
-            self.connections += 1
-            self.held.append(conn)  # keep it open, say nothing
-
-    def close(self) -> None:
-        self._stop.set()
-        self._thread.join(2)
-        for conn in self.held:
-            conn.close()
-        self.sock.close()
-
-
 def test_a_hung_redis_fails_fast_and_is_tried_once() -> None:
     server = SilentServer()
     try:
         settings = Settings(
             database_url="unused",
-            redis_url=f"redis://127.0.0.1:{server.port}/0",
+            redis_url=server.url,
             redis_timeout_ms=50,
         )
         bucket = TokenBucket(make_redis(settings), capacity=5, refill_per_s=1)
@@ -240,10 +208,7 @@ def test_a_hung_redis_fails_fast_and_is_tried_once() -> None:
 
 
 def test_a_dead_redis_fails_fast() -> None:
-    with socket.socket() as s:  # find a port, then free it: nothing listens there
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
-    settings = Settings(database_url="unused", redis_url=f"redis://127.0.0.1:{port}/0")
+    settings = Settings(database_url="unused", redis_url=dead_redis_url())
     bucket = TokenBucket(make_redis(settings), capacity=5, refill_per_s=1)
 
     started = time.monotonic()

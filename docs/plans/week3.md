@@ -1,6 +1,6 @@
 # Week 3 plan: property tests, API-key auth, Redis rate limiting, lock timeout
 
-- **Status:** steps 1–7 done, step 8 next.
+- **Status:** steps 1–8 done, step 9 next.
 - **Updated:** 2026-12-20
 - **How we work** (CLAUDE.md): one step at a time. After each step: 3–5 bullets
   on what and why, a command to verify, a Conventional Commit message, then
@@ -106,12 +106,23 @@
    + `.env.example`; a Lua token bucket that uses Redis `TIME` (no clock skew
    between app servers), atomic. Tests with Testcontainers Redis: burst,
    refill, atomic under parallel calls. Commit `uv.lock`.
-8. **Hook up rate limiting:** after auth, before the DB transaction. 429 +
+8. **Done.** `api/ratelimit.py` on both `/v1` routers; `RateLimited` -> 429
+   + `Retry-After`; fail open with a throttled warning; `RATE_LIMIT_ENABLED`;
+   ADR 0005. Changes from the plan: (a) the route-walking guard test uses a
+   bucket that always refuses instead of "burst 1, second request": with a
+   real bucket, a token can refill between the two requests on a slow
+   runner. (b) The first warning has no "0 suppressed" suffix. (c) Found and
+   fixed: `alembic/env.py`'s `fileConfig()` disabled every existing
+   `ledger.*` logger in the test session (migrations run in-process), so no
+   test could see app logs; now `disable_existing_loggers=False`. Proof runs
+   (not committed): fail closed -> the fail-open tests fail with 500s; limit
+   removed from the accounts router -> the guard test fails. Original plan:
+   **Hook up rate limiting:** after auth, before the DB transaction. 429 +
    `Retry-After` computed from the bucket. Fail-open path tested by stopping
    Redis or pointing at a dead port. Turn the limit off or raise it for the
    property and concurrency tests. Write ADR 0005.
 
-   **Detailed plan (approved decision included; not started):**
+   **Detailed plan (approved decision included):**
 
    1. **Where:** dependency `enforce_rate_limit` in `api/ratelimit.py`, on
       both `/v1` routers right after `REQUIRE_MERCHANT`. It depends on

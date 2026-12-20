@@ -7,7 +7,13 @@ from pydantic import ValidationError
 from ledger.config import Settings
 from ledger.ratelimit import Decision, TokenBucket
 
-ENV_VARS = ("REDIS_URL", "REDIS_TIMEOUT_MS", "RATE_LIMIT_BURST", "RATE_LIMIT_REFILL_PER_S")
+ENV_VARS = (
+    "REDIS_URL",
+    "REDIS_TIMEOUT_MS",
+    "RATE_LIMIT_ENABLED",
+    "RATE_LIMIT_BURST",
+    "RATE_LIMIT_REFILL_PER_S",
+)
 
 
 @pytest.fixture
@@ -22,6 +28,7 @@ def test_defaults_match_the_week3_decisions() -> None:
     assert (s.rate_limit_burst, s.rate_limit_refill_per_s) == (20, 10)  # D4
     assert s.redis_timeout_ms == 50  # D3
     assert s.redis_url == "redis://localhost:6379/0"
+    assert s.rate_limit_enabled is True  # on unless explicitly turned off
 
 
 @pytest.mark.usefixtures("clean_env")
