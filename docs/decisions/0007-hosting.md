@@ -1,10 +1,22 @@
-# ADR 0007: Hosting at $0: Railway Free plan (API + Postgres + Redis in one project)
+# ADR 0007: Hosting at $0: Render Free (API + Key Value) and Neon Free (Postgres), in Singapore
 
-- **Status:** Accepted (2026-12-20)
+- **Status:** Accepted, revised the same day (2026-12-20). First accepted
+  choice, Railway Free, **rejected at sign-up**: see [Revision](#revision-railway-rejected).
 - **Date:** 2026-12-20
 - **Prices and limits checked:** 2026-12-20, on the providers' own pages
   (listed under [Sources](#sources)). Free tiers change often: re-check
   before relying on any number here.
+
+## Revision: Railway rejected
+
+The first version of this ADR chose Railway's Free plan. When the user went
+to sign up, **their Railway account's trial had already expired and Railway
+offered only the paid Hobby plan** ($5/month, needs a payment method). That
+fails D3 ($0) and the no-card constraint, so the decision moved to the
+runner-up below, and Redis was re-chosen (the runner-up had no answer for
+it). The Railway research is kept as it was, because it is why Railway was
+first choice and the gap ("Free plan" in the docs vs. what an existing
+account is offered) is itself worth remembering.
 
 ## Context
 
@@ -54,7 +66,7 @@ production applications"; Koyeb's say the same of its free instance.
 |---|---|---|---|
 | **Railway Redis** (in the same project) | No | from the same $5 | none specific; private network only |
 | Upstash Free | not stated for sign-up (a card upgrades you to pay-as-you-go) | 500K commands / **month**, 256 MB, 1 DB | over the limit, "the exceeding commands return an exception"; deleted after ~30 days without requests; how a Lua script is counted is not stated |
-| Render Key Value Free | not stated | 25 MB | **no persistence**: data lost on every restart |
+| **Render Key Value Free** (same workspace and region as the API) | not needed (free services run without a payment method; see Render below) | 25 MB RAM, 50 connections, **no command quota stated** | runs **Valkey 8** ("a fork of Redis version 7.2.4 ... a drop-in replacement"); **no persistence**: "whenever an instance restarts, all of its data is lost"; may be restarted or under maintenance "at any time"; one per workspace; reachable from a free web service over the private network (internal URL) |
 | Redis Cloud Free | not stated | 30 MB | card, Lua and TLS on free not stated |
 
 **Why the Redis quota matters here:** the rate limiter **fails open** on
@@ -66,55 +78,93 @@ same budget as the app has no separate quota to exhaust.
 
 ## Decision
 
-**Railway Free plan, one project, three services: the API (our Docker
-image), Postgres (the official `postgres:16` image on a volume) and Redis,
-talking over Railway's private network.**
+**Render Free web service (our Docker image) + Render Key Value Free
+(Redis-compatible) + Neon Free (Postgres 16), all in Singapore.**
 
-- **No card** at any step, and one account instead of three.
-- **Migrations before go-live:** a pre-deploy command
-  (`alembic upgrade head`); if it fails, the deploy stops. If the Free plan
-  turns out not to offer it, fall back to running migrations at container
-  start, before uvicorn (one instance only, so no race).
-- **Health check gates the deploy:** `/health` (DB only; Redis down = fail
-  open, so it must not fail the check).
-- **Budget:** ~265 MB measured × $10 / GB-month ≈ $2.65 / month for RAM if
-  nothing ever sleeps (likely: the pool keeps DB connections open), plus a
-  little CPU and $0.08 for the volume. Inside $5, with margin; measured
-  locally, so the first week's usage on Railway's dashboard is the real
-  check.
+- **No card** anywhere. Render: free services run without a payment
+  method (on hitting a monthly limit, "If you haven't added a payment
+  method, Render instead suspends all of your Free services"). Neon: "no
+  credit card required".
+- **Singapore** is the closest region to India both offer (Render:
+  oregon, ohio, virginia, frankfurt, singapore; Neon: `aws-ap-southeast-1`).
+  Render's private network is per region, and the API must be in the same
+  region as Key Value to reach it.
+- **Postgres on Neon, not Render**: Render's free Postgres is deleted after
+  30 days (+14 days' grace). Neon's free plan is permanent, Postgres 16 is
+  supported, TLS is required. The app connects to Neon's **direct**
+  endpoint (not the `-pooler` one): Neon says to run migrations over a
+  direct connection, one process with a pool of 5 (+10 overflow) is far
+  below Neon's 112 connections at 0.25 CU, and it avoids the pooler's
+  session-state caveats altogether.
+- **Redis = Render Key Value Free**, because of how the rate limiter fails
+  (below).
+- **Migrations at container start**, before uvicorn: Render's pre-deploy
+  command is for paid services only. Alembic runs each migration in a
+  transaction (Postgres DDL is transactional), and a failure exits the
+  container, so the new deploy never passes its health check; Render then
+  "cancels the deploy and continues routing traffic to your service's
+  existing instances". One instance, so no two migrators race.
+- **Health check `/health` gates every deploy** (HTTP health checks are
+  available to web services; DB only, so Redis down does not fail it).
 
-**Runner-up, if Railway does not work out:** Render Free (API) + Neon
-(Postgres, Singapore, direct endpoint) + Railway or Upstash Redis. No card,
-but three accounts, migrations at container start, a ~1 minute cold start,
-and the Upstash quota risk above if Upstash is used.
+### Why Render Key Value and not Upstash: how each one fails
+
+The rate limiter **fails open**: when Redis errors, the request is allowed
+and `ledger_rate_limit_fail_open_total` goes up (ADR 0005). So the question
+for each Redis is not "how often is it down" but "can it be down for a long
+time without anyone noticing":
+
+- **Upstash Free:** 500K commands a month, then "the exceeding commands
+  return an exception". Every request after that fails open: **the rate
+  limit is off for the rest of the month, silently**, and anyone hammering
+  the public demo can trigger it on purpose (500K requests). Not acceptable
+  for the demo (D4).
+- **Render Key Value Free:** no command quota on the pages read. It fails
+  in two short ways instead: (1) a restart or maintenance makes it
+  unreachable for a while, and requests fail open for those seconds; (2) a
+  restart **wipes every bucket**, so each merchant gets one fresh burst (20
+  requests) early. Both are bounded and visible on the fail-open counter.
+  Not quota-driven, so not something an attacker can switch on.
+- **Redis Cloud Free:** 30 MB; card, Lua and TLS not stated on the pricing
+  page; reached over the public internet (more service-initiated traffic,
+  below). No reason to prefer it.
+
+Eviction: Key Value's memory policy must be **`allkeys-lru`**, not
+`noeviction`. With `noeviction` a full 25 MB instance answers writes with
+an error, which would fail open; with `allkeys-lru` it drops the least
+recently used buckets (a dropped bucket restarts full, the same as after a
+restart). Each bucket also expires once it would be full again.
 
 ## Consequences
 
-- **When the $5 runs out, all services stop until the next billing cycle**
-  (Railway: "your services stop until the next billing cycle or until you
-  upgrade"). The demo is down, not billed. Runbook: check usage weekly.
-- **Data is not durable**: volume backups on Free are not stated, and the
-  demo ledger is append-only and only grows (0.5 GB volume). Acceptable for
-  a demo with no real money; the runbook says how to start over.
-- **Cold starts**: a slept service's first request may return 502 while it
-  wakes. Acceptable (D3).
-- **Region**: Railway Free's region is not stated on the pages read; it
-  will be whatever the account gets, and latency from India is measured in
-  the step 5 smoke run, not promised.
-- Step 5b still adds `$PORT`, tested TLS connection strings (`sslmode`,
-  `rediss://`: needed by the runner-up, harmless here) and
-  `ENVIRONMENT=production`, which refuses to start without `METRICS_TOKEN`.
+- **Cold starts:** the API spins down after 15 minutes without inbound
+  traffic and takes "about one minute" to wake; Neon's compute suspends
+  after 5 minutes (fixed on Free) and resumes "within a few hundred
+  milliseconds". Accepted (D3).
+- **Small CPU:** a free instance is 0.1 CPU / 512 MB. The benchmark's ~100
+  req/s needed about one core, so expect roughly a tenth of that; the step 5
+  smoke run measures it.
+- **Monthly limits:** 750 free instance hours per workspace (one service
+  running all month is 744 h; spun-down time doesn't count), Neon 100
+  CU-hours per project (400 h at 0.25 CU; less than a month if the compute
+  never suspends), outbound bandwidth and build minutes. Past a limit,
+  free services are suspended until the next month, not billed.
+- **Render may suspend a free web service that "initiates an uncommonly
+  high volume of traffic over the public internet"**, and "accessing an
+  external database" is one of its examples: every Neon query counts. No
+  threshold is given. Demo traffic is small; the runbook says what to do
+  if it happens.
+- **Redis data is disposable** (see above). **Postgres data** keeps Neon's
+  6-hour restore window and nothing more; the demo ledger is append-only
+  and only grows (1 GB per project).
+- Free instances: "Do not use them for production applications" (Render).
+  This is a demo with no real money, and the README will say so.
 
 ## To verify at sign-up (you do; not stated on the pages read)
 
-1. Sign-up works with **no card** (stated) from India. Railway's trial
-   docs mention a "Full Trial" with GitHub verification and a "Limited
-   Trial" with restricted outbound networking: check which one the account
-   gets.
-2. **Pre-deploy command** is available on the Free plan.
-3. Postgres and Redis fit the **3-service** cap (they do even if they count:
-   API + Postgres + Redis = 3).
-4. The **region** the project runs in.
+1. Render and Neon sign-up from India with **no card**.
+2. The Render Key Value **free** plan offers the `allkeys-lru` policy.
+3. Neon Free lets you pick **Postgres 16** and **Singapore**.
 
 ## Sources
 
@@ -124,8 +174,10 @@ Checked 2026-12-20:
   https://docs.railway.com/reference/pricing/plans, https://docs.railway.com/reference/app-sleeping,
   https://docs.railway.com/reference/healthchecks, https://docs.railway.com/guides/pre-deploy-command,
   https://docs.railway.com/reference/backups, https://docs.railway.com/networking/private-networking
-- Render: https://render.com/pricing, https://render.com/docs/free, https://render.com/docs/deploys
-  (https://render.com/docs/health-checks could not be fetched)
+- Render: https://render.com/pricing, https://render.com/docs/free, https://render.com/docs/deploys,
+  https://render.com/docs/key-value, https://render.com/docs/private-network,
+  https://render.com/docs/health-checks, https://render.com/docs/regions,
+  https://render.com/docs/blueprint-spec
 - Fly.io: https://docs.fly.io/about/pricing, https://docs.fly.io/about/free-plan,
   https://docs.fly.io/reference/configuration
 - Koyeb: https://www.koyeb.com/pricing, https://www.koyeb.com/docs/reference/instances;
