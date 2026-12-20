@@ -1,8 +1,8 @@
 # Week 4 plan: metrics, load test, deploy, public demo, v1.0.0
 
-- **Status:** step 4 done (4d waiting to be committed); waiting for "next".
-  Results: `docs/benchmarks.md` (sustained capacity 32 it/s ≈ 101 req/s on
-  one worker; two earlier attempts kept as findings).
+- **Status:** step 5 in progress: 5a done (ADR 0007: Railway Free, bce99ad);
+  5b (deploy-ready app: `$PORT`, TLS URLs, production guards) waiting to be
+  committed; next 5c (Railway config). Step 4 results: `docs/benchmarks.md`.
 - **Updated:** 2026-12-20
 - **How we work** (CLAUDE.md): one step at a time. After each step: 3–5 bullets
   on what and why, a command to verify, a Conventional Commit message, then

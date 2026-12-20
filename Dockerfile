@@ -51,12 +51,16 @@ ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONDONTWRITEBYTECODE=1
 
 USER app
+# The port to listen on: $PORT if the platform sets one (Railway, Render, ...),
+# else 8000 (compose, local runs).
 EXPOSE 8000
 
 # /health checks the database (503 if unreachable). urlopen raises on a
 # non-2xx, so the exit code is non-zero. slim has no curl; Python is enough.
 HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=3 \
-    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+    CMD ["python", "-c", "import os, urllib.request; urllib.request.urlopen(f\"http://127.0.0.1:{os.environ.get('PORT', '8000')}/health\", timeout=2)"]
 
 # One worker: metrics live in process memory (ADR 0006, Week 4 D2).
-CMD ["uvicorn", "ledger.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000"]
+# sh -c to read $PORT; `exec` makes uvicorn PID 1, so it gets SIGTERM from the
+# platform and shuts down cleanly (finishing in-flight requests).
+CMD ["sh", "-c", "exec uvicorn ledger.main:create_app --factory --host 0.0.0.0 --port \"${PORT:-8000}\""]
