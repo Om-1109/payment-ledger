@@ -202,6 +202,58 @@
    SET LOCAL just before `_lock_payment()`. Test: another transaction holds the
    row -> quick 409 + Retry-After, and the key isn't stored (a retry runs).
    Show that the test hangs or fails without the timeout.
+
+   **Detailed plan (approved, including the concurrency-test timeouts; not started):**
+
+   1. **Setting:** `payment_lock_timeout_ms` (default 2000, 1–30,000) in
+      `Settings` and `.env.example`.
+   2. **Plumbing:** `_run()` passes it to `svc.capture/void/refund(...,
+      lock_timeout_ms=...)` -> `_lock_payment()`. Required keyword, so a new
+      caller can't forget it. A plain int: services stay HTTP-free.
+   3. **Scoped to that one lock wait:** `set_config('lock_timeout', ...,
+      is_local=true)`, the `FOR UPDATE`, then restore the previous value: the
+      pattern `_claim()` already uses, pulled into one helper
+      `local_lock_timeout(session, ms)` used by both. Restoring keeps later
+      waits in the transaction (FK key-share locks, the deferred trigger) off
+      a deadline nobody chose for them. Not `statement_timeout`: that would
+      also cancel queries that are merely slow; `lock_timeout` counts only
+      time spent waiting for a lock.
+   4. **Error path (D6), no change to `errors.py`:** 55P03 is not caught. It
+      leaves the savepoint as a `DBAPIError`, the whole transaction rolls
+      back (idempotency key included), and `classify_db_error` already maps
+      it to 409 `concurrency_conflict` + `Retry-After: 1`. Never stored; a
+      retry with the same key runs for real.
+   5. **New tests** (`test_payment_lock_timeout.py`, app with a 200 ms
+      timeout), for capture, void and refund: another connection holds
+      `FOR UPDATE` on the payment -> 409 `concurrency_conflict` +
+      `Retry-After: 1`; it took >= 200 ms (it really waited) and less than a
+      generous bound; no key row, no ledger entries, no audit row, status
+      unchanged; after the holder releases, the same key succeeds
+      (`Idempotent-Replayed: false`). A timer releases the holder after 10 s,
+      so without the timeout the test fails (200 after ~10 s) instead of
+      hanging. Scoping: `SHOW lock_timeout` after the lock returns the
+      previous value.
+   6. **Existing tests:** `test_capture_waits_for_the_payment_row_lock`
+      passes `lock_timeout_ms=200` instead of its own `SET LOCAL` (the
+      service now overrides it). The 7 service call sites get the argument.
+   7. **Concurrency tests:** `live_server.serve()` takes
+      `payment_lock_timeout_ms`, default 30 s: `test_concurrency.py` is about
+      who wins a race, so it keeps its exact counts. The concurrent property
+      test runs with the real 2 s default and accepts
+      `(409, concurrency_conflict)` (nothing happened, retry). All invariants
+      must still hold, and at least one request per target must have done
+      real work, as already done for `idempotency_key_in_progress`.
+   8. **Proof (not committed):** remove the `set_config` and show the new
+      tests failing as in item 5.
+   9. **Docs:** design.md §10 "Planned: lock timeout" -> built and tested
+      (§7 already lists 55P03); README; CLAUDE.md locking rule (pass
+      `lock_timeout_ms`); ADR 0002's lock-order note if needed; this file.
+
+   **Verify:** `make check`; by hand: in `psql`, `BEGIN; SELECT ... FROM
+   payments WHERE id = '<id>' FOR UPDATE;`, curl a capture -> 409 after
+   ~2 s; `ROLLBACK`, retry with the same key -> 200.
+
+   **Commit:** `feat(payments): time out waiting for the payment row lock (409 + Retry-After)`
 10. **Docs:** design.md, README, CLAUDE.md, claiming only what tests prove.
     Record a `HYPOTHESIS_PROFILE=thorough` run (counts and time).
 
