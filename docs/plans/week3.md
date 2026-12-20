@@ -1,6 +1,6 @@
 # Week 3 plan: property tests, API-key auth, Redis rate limiting, lock timeout
 
-- **Status:** steps 1–4 done, step 5 next.
+- **Status:** steps 1–5 done, step 6 next.
 - **Updated:** 2026-12-20
 - **How we work** (CLAUDE.md): one step at a time. After each step: 3–5 bullets
   on what and why, a command to verify, a Conventional Commit message, then
@@ -78,7 +78,12 @@
    the invariant catches it. Show the shrunk failing example, restore the
    code, and record the output in the docs. Optionally also remove `FOR UPDATE`
    and show the concurrent test failing.
-5. **ADR 0004 + migration 0005 `api_keys`** (id, merchant_id FK, prefix,
+5. **Done.** ADR 0004; migration 0005 with a one-way revoke trigger; model;
+   `services/api_keys.py`; CLI `create-merchant | create-key | revoke-key`
+   (output printed only after COMMIT); tests incl. a concurrent-revoke test
+   shown to fail without `FOR UPDATE`. Dev DB round trip + `alembic check`
+   clean. Original plan:
+   **ADR 0004 + migration 0005 `api_keys`** (id, merchant_id FK, prefix,
    key_hash UNIQUE, created_at, revoked_at) + model + CLI + tests.
    Run a downgrade/upgrade round trip and `alembic check`.
 6. **Bearer auth dependency.** Take `merchant_id` out of bodies and the GET

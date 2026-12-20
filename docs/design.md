@@ -105,6 +105,18 @@
   `payments` table can't disagree.
 - No UPDATE, DELETE or TRUNCATE (same trigger function as the ledger).
 
+**`api_keys`** (migration `0005`, ADR 0004): every API key ever issued to a
+merchant.
+- `merchant_id` (FK -> `accounts`, indexed), `prefix` (`sk_` + 8 characters,
+  for display), `key_hash` (sha256 hex, UNIQUE: the lookup path),
+  `created_at`, `revoked_at`.
+- The plaintext key is never stored. It is shown once, by the CLI
+  (`python -m ledger.cli create-merchant | create-key | revoke-key`).
+- A trigger makes revoking the only allowed change, once. No un-revoking,
+  edits, DELETE or TRUNCATE.
+- **Planned (Week 3 step 6):** the API authenticates with these keys. Until
+  then, `merchant_id` still comes from the request.
+
 ### Relationships
 
 ```
@@ -112,6 +124,7 @@ accounts 1 ──< payments 1 ──< ledger_entries >── 1 accounts
                   1
                   └──< audit_log
 accounts 1 ──< idempotency_keys          (merchant_id)
+accounts 1 ──< api_keys                  (merchant_id)
 ```
 
 ## 4. Why double-entry
@@ -415,8 +428,8 @@ transaction:
 - **What the DB tests prove:**
   - an unbalanced insert fails at COMMIT, and nothing is saved;
   - UPDATE, DELETE and TRUNCATE on the ledger and the audit log are rejected;
-  - every CHECK and FK on `payments`, `ledger_entries`, `idempotency_keys`
-    and `audit_log`;
+  - every CHECK and FK on `payments`, `ledger_entries`, `idempotency_keys`,
+    `audit_log` and `api_keys`, and that an API key can only be revoked, once;
   - a key can't be committed without a response, and a stored response can't
     be changed;
   - the models match the migrations (`alembic check` runs as a test).
