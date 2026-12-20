@@ -110,6 +110,83 @@
    `Retry-After` computed from the bucket. Fail-open path tested by stopping
    Redis or pointing at a dead port. Turn the limit off or raise it for the
    property and concurrency tests. Write ADR 0005.
+
+   **Detailed plan (approved decision included; not started):**
+
+   1. **Where:** dependency `enforce_rate_limit` in `api/ratelimit.py`, on
+      both `/v1` routers right after `REQUIRE_MERCHANT`. It depends on
+      `MerchantDep`, so it always runs after auth whatever the listing
+      order. Request order: **auth -> rate limit -> body validation -> write
+      transaction.** Runs before the handler, so a 429 never claims or
+      stores an idempotency key (D4). GETs, replays and invalid bodies count
+      (D4). `/health` is not limited.
+   2. **Key:** one bucket per **merchant** (`merchant_id`, not per API key,
+      so rotating keys doesn't give a second bucket). Uses step 7's
+      `TokenBucket`.
+   3. **429:** new `RateLimited` DomainError, code `rate_limited`, mapped to
+      429, with `Retry-After` = `decision.retry_after_s` (whole seconds,
+      rounded up, >= 1) through the existing `ErrorSpec.retry_after_s`. Our
+      one error shape.
+   4. **Fail open (D3):** any `redis.RedisError` -> request allowed, warning
+      logged with the exception type. Only Redis errors are caught; our own
+      bugs still surface as 500. Worst added latency during an outage
+      ~50 ms (step 7 timeouts, no retries).
+      - **Decision: throttle the warning** to at most **one per 10 s per
+        process**, and the next warning says **how many were suppressed**
+        since the last one (e.g. "Redis unavailable, rate limit not
+        applied (TimeoutError); 1,234 similar warnings suppressed in the
+        last 10 s"). Test: many failures in a row -> 1 warning; after the
+        window, the next warning carries the suppressed count. Use an
+        injectable clock (or a monotonic-time parameter) so the test
+        doesn't sleep 10 s. Thread-safe (sync endpoints run on a thread
+        pool): guard the counter and timestamp with a lock.
+   5. **Wiring:** `create_app` builds the Redis client and bucket in the
+      lifespan, stores them on `app.state`, closes the client on shutdown.
+      New setting `RATE_LIMIT_ENABLED` (default **true**, add to
+      `.env.example`); false = no client, no Redis calls.
+   6. **Tests independent of Redis by default:** the `client` fixture and
+      `live_server.serve()` set `rate_limit_enabled=False`, so existing
+      tests never depend on a Redis at localhost:6379 or log fail-open
+      warnings (this also covers "turn the limit off for the property and
+      concurrency tests"). Rate-limit tests turn it on against the
+      Testcontainers Redis.
+   7. **New tests** (`test_rate_limit_api.py`, burst 3, refill 1/s):
+      - 3 OK then 429 + `Retry-After: 1`, our error shape; GETs and replays
+        count;
+      - a 429 stores no idempotency key; after sleeping `Retry-After` the
+        same key runs for real (`Idempotent-Replayed: false`). Sleeping the
+        header value is enough because it is rounded up from the bucket's
+        own wait;
+      - one merchant's empty bucket doesn't affect another;
+      - `/health` and 401s don't touch any bucket;
+      - guard test walking the OpenAPI schema (like step 6): burst 1, the
+        second request to every route must be 429;
+      - fail open against a dead port and against step 7's
+        accepts-but-never-answers server (move it to a shared test helper):
+        requests succeed, warning logged (throttled as in item 4), latency
+        bounded (generous bound; success is the real proof);
+      - disabled + dead port: no warnings, no Redis calls.
+   8. **Proof the fail-open test works** (not committed): temporarily fail
+      *closed* (re-raise) and show the fail-open tests failing.
+   9. **ADR 0005 (`docs/decisions/0005-rate-limiting.md`):** token bucket vs
+      fixed window vs sliding log; Redis vs in-process (in-process can't
+      share limits across app servers); per merchant vs per key vs per IP;
+      **fail open vs closed** (cost: no limit during a Redis outage, a flood
+      reaches Postgres; correctness still holds, capacity doesn't); the
+      throttled warning; why the limit runs after auth, and the known risk
+      that bad-key floods still hit the DB (per-IP limits **planned**);
+      `RateLimit-*` headers on successful responses **planned**.
+   10. **Docs:** design.md request lifecycle + error table (429), its
+       "Rate limiting" section from "planned" to enforced; README (429,
+       `Retry-After`, the setting); CLAUDE.md (new routers get both
+       dependencies; test apps run with the limiter off); this file:
+       step 8 done.
+
+   **Verify:** `make check`; a curl burst against `make run` (21st request
+   gets 429); `docker compose stop redis` -> requests still succeed with a
+   (throttled) warning in the log; `docker compose start redis`.
+
+   **Commit:** `feat(ratelimit): enforce per-merchant rate limit (429 + Retry-After, fail open) (ADR 0005)`
 9. **Payment lock timeout:** `PAYMENT_LOCK_TIMEOUT_MS` (default 2000), set with
    SET LOCAL just before `_lock_payment()`. Test: another transaction holds the
    row -> quick 409 + Retry-After, and the key isn't stored (a retry runs).
