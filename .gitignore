@@ -23,3 +23,7 @@ htmlcov/
 .vscode/
 .idea/
 .DS_Store
+
+# Load-test keys (real API keys for the local DB)
+loadtest/keys.json
+loadtest/keys.json.tmp

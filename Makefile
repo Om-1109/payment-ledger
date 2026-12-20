@@ -3,7 +3,7 @@
 # always run the underlying command directly.
 
 .DEFAULT_GOAL := help
-.PHONY: help setup up down migrate run image stack test test-unit lint fmt typecheck check
+.PHONY: help setup up down migrate run image stack seed k6-mix k6-storm test test-unit lint fmt typecheck check
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | \
@@ -30,6 +30,18 @@ image: ## Build the API image (same image locally and on the deploy)
 
 stack: ## Run DB, Redis, migrations, API, Prometheus and Grafana in containers
 	docker compose --profile app --profile obs up -d --build --wait
+
+seed: ## Seed load-test merchants (MERCHANTS=100 CUSTOMERS=5) -> loadtest/keys.json
+	uv run python -m loadtest.seed --merchants $(or $(MERCHANTS),100) --customers $(or $(CUSTOMERS),5)
+
+# k6 runs as your uid: keys.json is mode 0600, so the image's own user can't read it.
+K6 = docker compose run --rm --user "$$(id -u):$$(id -g)" -e VUS -e DURATION -e THINK_MS -e MERCHANT k6
+
+k6-mix: ## Mixed workload against `make stack` (VUS=10 DURATION=30s THINK_MS=0)
+	$(K6) run mix.js
+
+k6-storm: ## One Idempotency-Key, VUS=20 concurrent requests: exactly one payment
+	$(K6) run storm.js
 
 test: ## Run all tests (integration tests need Docker)
 	uv run pytest

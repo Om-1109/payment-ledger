@@ -1,6 +1,6 @@
 # Week 4 plan: metrics, load test, deploy, public demo, v1.0.0
 
-- **Status:** step 2 done; waiting for "next".
+- **Status:** step 3 done; waiting for "next".
 - **Updated:** 2026-12-20
 - **How we work** (CLAUDE.md): one step at a time. After each step: 3–5 bullets
   on what and why, a command to verify, a Conventional Commit message, then
@@ -51,11 +51,14 @@
    same image for local and deploy). Compose: `api`, Prometheus, Grafana
    (profile), provisioned datasource and a dashboard JSON in `observability/`
    (requests/s, p50/p95/p99, error rate, 429s).
-3. **Load-test kit** (`loadtest/`): seed CLI (N merchants + customers, keys
+3. **Done.** **Load-test kit** (`loadtest/`): seed CLI (N merchants + customers, keys
    to a gitignored file), `mix.js` (authorize/capture/refund/GET, weights
    stated), `storm.js` (one idempotency key, many VUs: exactly one payment).
    k6 runs from the `grafana/k6` image.
-4. **Benchmark + invariants.** Stated VU levels; requests/s, p50/p95/p99,
+4. **Benchmark + invariants.** Stated VU levels and how load is offered
+   (closed loop with `THINK_MS=0` mostly measures 429s: the step 3 smoke run
+   with 2 VUs was 92% 429; consider k6 arrival-rate executors). Bigger
+   idempotency storm (above the burst of 20); requests/s, p50/p95/p99,
    error rate split 409/429/5xx. `ledger.cli check-invariants` (reusing the
    `tests/integration/invariants.py` logic) after every run.
    `docs/benchmarks.md`: machine, versions, commands, raw k6 summaries.

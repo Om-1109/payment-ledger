@@ -79,6 +79,8 @@ make down      # stop everything; data stays in the volumes
 
 `make up` still starts only Postgres and Redis (compose profiles `app` and `obs`).
 
+Load tests (k6 in Docker against this stack): see [`loadtest/README.md`](loadtest/README.md).
+
 ## Run the tests
 
 ```bash

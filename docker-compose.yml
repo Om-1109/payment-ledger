@@ -4,6 +4,7 @@
 # Profiles keep `make up` light (db + redis only, for `make run`):
 #   --profile app   the API in a container (+ a one-shot `migrate`)
 #   --profile obs   Prometheus + Grafana
+#   loadtest        k6, only via `docker compose run` (make k6-mix / k6-storm)
 # `make stack` starts everything.
 services:
   db:
@@ -113,6 +114,18 @@ services:
       - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"  # localhost only, not your LAN
     depends_on:
       - prometheus
+
+  # k6 on the compose network: it calls api:8000 directly instead of going
+  # through WSL2's host port forwarding, which can skew latency. Start the
+  # stack first (make stack). Scripts and keys.json are mounted read-only.
+  k6:
+    profiles: ["loadtest"]
+    image: grafana/k6:2.4.0
+    working_dir: /scripts
+    environment:
+      BASE_URL: http://api:8000
+    volumes:
+      - ./loadtest:/scripts:ro
 
 volumes:
   pgdata:
