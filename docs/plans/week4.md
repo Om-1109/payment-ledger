@@ -1,8 +1,9 @@
 # Week 4 plan: metrics, load test, deploy, public demo, v1.0.0
 
-- **Status:** step 5 in progress: 5a done (ADR 0007: Railway Free, bce99ad);
-  5b (deploy-ready app: `$PORT`, TLS URLs, production guards) waiting to be
-  committed; next 5c (Railway config). Step 4 results: `docs/benchmarks.md`.
+- **Status:** step 5 in progress: 5a (ADR 0007), 5b (729a255) done. ADR 0007
+  revised: Railway rejected at sign-up (expired trial, paid plan only), now
+  Render Free + Render Key Value Free + Neon Free, Singapore. 5c (render.yaml)
+  waiting to be committed; next 5d (runbook). Step 4: `docs/benchmarks.md`.
 - **Updated:** 2026-12-20
 - **How we work** (CLAUDE.md): one step at a time. After each step: 3–5 bullets
   on what and why, a command to verify, a Conventional Commit message, then

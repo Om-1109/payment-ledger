@@ -5,8 +5,9 @@ Managed Postgres services require TLS (e.g. Neon, the runner-up in ADR 0007),
 and the only thing standing between the URL and the connection is SQLAlchemy
 passing ``sslmode`` through. Its own container: ``postgres:16`` (Debian) ships
 a self-signed "snakeoil" certificate its ``postgres`` user can read, so TLS is
-two server flags away. The certificate isn't verified (``require``, not
-``verify-full``): this tests that the connection is encrypted, not the CA.
+two server flags away. Most tests use ``require`` (encrypted, certificate
+not checked); the last one shows ``verify-full``, what the deploy uses for
+Neon, really checks the certificate: it refuses this self-signed one.
 """
 
 from collections.abc import Iterator
@@ -79,5 +80,21 @@ def test_sslmode_require_is_refused_by_a_server_without_tls(database_url: str) -
             engine.connect().close()
         assert isinstance(caught.value.orig, psycopg.OperationalError)
         assert "SSL" in str(caught.value.orig)
+    finally:
+        engine.dispose()
+
+
+def test_verify_full_refuses_a_certificate_no_trusted_ca_signed(tls_url: str) -> None:
+    """What the deploy uses for Neon (ADR 0007): ``verify-full`` checks the
+    server certificate against the system CA store (``sslrootcert=system``,
+    libpq >= 16) and the host name. Our test server's certificate is
+    self-signed, so the connection must be refused: proof that verification
+    happens, rather than encryption alone (which ``require`` gives)."""
+    url = tls_url.replace("sslmode=require", "sslmode=verify-full&sslrootcert=system")
+    engine = make_engine(url, 1, 0)
+    try:
+        with pytest.raises(exc.OperationalError) as caught:
+            engine.connect().close()
+        assert "certificate verify failed" in str(caught.value.orig)
     finally:
         engine.dispose()

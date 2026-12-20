@@ -52,10 +52,18 @@ def database_url() -> Iterator[str]:
         yield url
 
 
-@pytest.fixture(scope="session")
-def redis_url() -> Iterator[str]:
-    """A throwaway Redis 7 (same image as docker-compose), started only if a test asks."""
-    with RedisContainer("redis:7-alpine") as container:
+# redis:7 is what docker-compose runs; valkey:8 is what the deploy runs
+# (Render Key Value, ADR 0007: "a fork of Redis version 7.2.4"). Every test
+# that asks for a Redis runs on both, so the Lua script and Redis TIME are
+# proven on the deploy's server, not assumed.
+REDIS_IMAGES = {"redis7": "redis:7-alpine", "valkey8": "valkey/valkey:8-alpine"}
+
+
+@pytest.fixture(scope="session", params=list(REDIS_IMAGES.values()), ids=list(REDIS_IMAGES))
+def redis_url(request: pytest.FixtureRequest) -> Iterator[str]:
+    """A throwaway Redis-compatible server, started only if a test asks."""
+    image: str = request.param
+    with RedisContainer(image) as container:
         host = container.get_container_host_ip()
         yield f"redis://{host}:{container.get_exposed_port(6379)}/0"
 
