@@ -1,0 +1,110 @@
+# Week 3 plan: property tests, API-key auth, Redis rate limiting, lock timeout
+
+- **Status:** steps 1–2 done, step 3 next.
+- **Updated:** 2026-12-20
+- **How we work** (CLAUDE.md): one step at a time. After each step: 3–5 bullets
+  on what and why, a command to verify, a Conventional Commit message, then
+  stop and wait for "next".
+- **Not this week:** deploy, k6, Prometheus/Grafana (Week 4).
+
+## Approved decisions
+
+- **D1 Auth: merchant API keys, not JWT.** Callers are merchant servers, not
+  browsers, so there is no login step for a JWT to come from. A key is checked
+  against the DB on every request, so revoking it works straight away; a JWT
+  stays valid until it expires unless we add a denylist, which is a DB lookup
+  anyway. Keys: `sk_` + 32 random bytes, stored as sha256 (a fast hash is fine
+  because the key is high-entropy, and it can be looked up by index), shown
+  once when created. Recorded in ADR 0004.
+- **D2 Who creates keys and merchants:** a CLI
+  (`python -m ledger.cli create-merchant`) prints the merchant id and its key
+  once. `POST /v1/accounts` (customers) needs auth.
+  `GET /v1/accounts/{id}/balance` answers only for the caller's own merchant
+  account; anything else is 404.
+  - **Customer balances:** nobody can read them through the API after this
+    change. A customer isn't owned by any merchant, so its balance includes
+    payments to other merchants, and showing it would leak them. A merchant
+    sees its own part through the entries in `GET /v1/payments/{id}`. Admin or
+    customer-facing access: **planned**.
+- **D3 Redis down: fail open,** with a ~50 ms timeout and a warning log. Rate
+  limiting protects capacity, not correctness: Postgres already guarantees no
+  double charge. Failing closed would turn a cache outage into a payments
+  outage. Recorded in ADR 0005.
+- **D4 Limits:** bucket of 20, refills 10/s, per merchant, set by env vars.
+  GETs and idempotent replays count too. The 429 comes before the key claim,
+  so it is never stored as an idempotent response.
+- **D5 Audit invariant = a valid chain, not "latest row by time".** `at` is
+  `now()`, the transaction *start* time, so under concurrency a later change
+  can have an earlier `at`. Done in `tests/integration/invariants.py`.
+- **D6 Lock timeout -> 409 `concurrency_conflict` + `Retry-After`,** kept as
+  a DB error (55P03 through `classify_db_error`), never a `DomainError`.
+  Otherwise the 409 would be stored on the idempotency key and every retry
+  would replay it forever. As a DB error, the whole transaction rolls back
+  (key included), so a retry runs for real.
+- **D7 Order:** property tests first, as a safety net before the auth
+  refactor. They call the API only through `tests/integration/payments_client.py`,
+  so step 6 changes that one file.
+
+## Steps
+
+1. **Done.** Hypothesis profiles `ci` (default, 25×25), `dev` (50×50) and
+   `thorough` (200×50 = 10,000 ops), chosen with `HYPOTHESIS_PROFILE`.
+   `deadline=None` everywhere. `PaymentsClient` test helper. Concurrent op
+   counts live in `CONCURRENT_OPS` (300 / 2,000 / 10,000).
+2. **Done.** Stateful test `tests/integration/test_payments_stateful.py`: a
+   model checks every response; after every step the invariants in
+   `invariants.py` must hold (the 5 required ones, plus postings match
+   ADR 0003) and the DB must match the model. The pure checker has unit tests
+   (`tests/unit/test_invariants.py`). Run with `-s` to print the outcome tally.
+3. **Concurrent property test.** Generate an op list (Hypothesis), fire it from
+   threads at a real uvicorn server (reuse the pattern in `test_concurrency.py`),
+   then `assert_invariants` on every payment touched. Size from
+   `concurrent_ops()`: `ci` 300, `thorough` 10,000. Don't predict per-call
+   results (the order is nondeterministic); check only that each response is
+   one of the allowed outcomes, then the invariants. The test app needs a
+   bigger DB pool. Note in the docs that shrinking is less reliable when the
+   outcome depends on timing.
+4. **Bug demo, not committed.** Make a full refund post the whole amount
+   instead of what's left. Entries still balance and the CHECKs pass, so only
+   the invariant catches it. Show the shrunk failing example, restore the
+   code, and record the output in the docs. Optionally also remove `FOR UPDATE`
+   and show the concurrent test failing.
+5. **ADR 0004 + migration 0005 `api_keys`** (id, merchant_id FK, prefix,
+   key_hash UNIQUE, created_at, revoked_at) + model + CLI + tests.
+   Run a downgrade/upgrade round trip and `alembic check`.
+6. **Bearer auth dependency.** Take `merchant_id` out of bodies and the GET
+   query. Missing or wrong key -> 401 + `WWW-Authenticate: Bearer`, in our
+   error shape. The actor comes from the key. Update `PaymentsClient` and all
+   tests. Another merchant's payment stays 404. D2 rules for `/v1/accounts`.
+7. **Redis + token bucket.** Redis in docker-compose (localhost only); settings
+   + `.env.example`; a Lua token bucket that uses Redis `TIME` (no clock skew
+   between app servers), atomic. Tests with Testcontainers Redis: burst,
+   refill, atomic under parallel calls. Commit `uv.lock`.
+8. **Hook up rate limiting:** after auth, before the DB transaction. 429 +
+   `Retry-After` computed from the bucket. Fail-open path tested by stopping
+   Redis or pointing at a dead port. Turn the limit off or raise it for the
+   property and concurrency tests. Write ADR 0005.
+9. **Payment lock timeout:** `PAYMENT_LOCK_TIMEOUT_MS` (default 2000), set with
+   SET LOCAL just before `_lock_payment()`. Test: another transaction holds the
+   row -> quick 409 + Retry-After, and the key isn't stored (a retry runs).
+   Show that the test hangs or fails without the timeout.
+10. **Docs:** design.md, README, CLAUDE.md, claiming only what tests prove.
+    Record a `HYPOTHESIS_PROFILE=thorough` run (counts and time).
+
+## Lessons from steps 1–2 (keep in mind)
+
+- Hypothesis replays an example by repeating its choices. Anything picked with
+  `sampled_from` must come out in the same order every run: use creation
+  order, never sort by random UUIDs (`FlakyStrategyDefinition`).
+- `@given` tests can't use function-scoped fixtures (health check). Use a
+  module-scoped fixture when sharing is safe.
+- Hypothesis only reports statistics for `@given` tests, not for
+  `run_state_machine_as_test`. Check coverage with our own outcome tally.
+- Swarm testing and the bias towards the first items in a bundle can starve
+  rules. Check the tally after changing the rules.
+
+## Risks
+
+- Auth runs before rate limiting, so floods of bad keys still hit the DB.
+  Per-IP limits are **planned**.
+- 10,000 concurrent ops need a bigger pool and the rate limit off in the test app.
