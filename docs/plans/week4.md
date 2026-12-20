@@ -1,9 +1,9 @@
 # Week 4 plan: metrics, load test, deploy, public demo, v1.0.0
 
-- **Status:** step 5 in progress: 5a (ADR 0007), 5b (729a255) done. ADR 0007
-  revised: Railway rejected at sign-up (expired trial, paid plan only), now
-  Render Free + Render Key Value Free + Neon Free, Singapore. 5c (render.yaml)
-  waiting to be committed; next 5d (runbook). Step 4: `docs/benchmarks.md`.
+- **Status:** step 5 in progress: 5a–5c committed (ADR 0007 revised: Render
+  Free + Render Key Value Free + Neon Free, Singapore; `render.yaml`). 5d
+  (`docs/runbook.md`) waiting to be committed. Next: 5e smoke run once the
+  user has deployed (their "you do" list is the runbook's First deploy).
 - **Updated:** 2026-12-20
 - **How we work** (CLAUDE.md): one step at a time. After each step: 3–5 bullets
   on what and why, a command to verify, a Conventional Commit message, then
