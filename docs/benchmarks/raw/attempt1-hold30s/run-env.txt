@@ -1,0 +1,10 @@
+date:      2026-12-20T17:56:07Z
+git:       ae80722 (+ uncommitted changes)
+host:      12 CPUs, 7 GiB RAM, kernel 6.6.87.2-microsoft-standard-WSL2
+docker:    29.10.2
+python:    Python 3.12.16
+postgres:  postgres (PostgreSQL) 16.13
+redis:     v=7.4.9
+k6:        k6 v2.4.0 (commit/dd9395906d, go1.27.3, linux/amd64)
+api:       1 uvicorn worker; DB_POOL_SIZE=5 (default)
+run:       capacity 35 it/s; mix at 50/90/150% = 18/32/53 it/s for 2m each; limiter 24 it/s on 5 merchants for 60s

@@ -1,0 +1,113 @@
+ Container payment-ledger-k6-run-b152be92c642 Creating 
+ Container payment-ledger-k6-run-b152be92c642 Created 
+time="2026-12-20T19:01:40Z" level=info msg="mix: authorize 32.7%, capture 22.9%, refund 6.9%, void 4.9%, get 32.7% (+ replays of 5% of writes); 100 merchants; 10 iterations/s (arrival) for 30s" source=console
+
+
+  █ THRESHOLDS 
+
+    checks
+    ✓ 'rate==1' rate=100.00%
+
+    http_req_duration{name:authorize}
+    ✓ 'p(99)>=0' p(99)=19.22ms
+
+    http_req_duration{name:capture}
+    ✓ 'p(99)>=0' p(99)=14.26ms
+
+    http_req_duration{name:get}
+    ✓ 'p(99)>=0' p(99)=6.12ms
+
+    http_req_duration{name:refund}
+    ✓ 'p(99)>=0' p(99)=13.93ms
+
+    http_req_duration{name:replay}
+    ✓ 'p(99)>=0' p(99)=7.33ms
+
+    http_req_duration{name:void}
+    ✓ 'p(99)>=0' p(99)=11.51ms
+
+    ledger_409{code:concurrency_conflict}
+    ✓ 'count>=0' count=0
+
+    ledger_409{code:conflict}
+    ✓ 'count>=0' count=0
+
+    ledger_409{code:idempotency_key_in_progress}
+    ✓ 'count>=0' count=0
+
+    ledger_409{code:invalid_transition}
+    ✓ 'count>=0' count=0
+
+    ledger_responses{outcome:2xx}
+    ✓ 'count>=0' count=954
+
+    ledger_responses{outcome:409}
+    ✓ 'count>=0' count=0
+
+    ledger_responses{outcome:429}
+    ✓ 'count>=0' count=0
+
+    ledger_responses{outcome:4xx}
+    ✓ 'count>=0' count=0
+
+    ledger_responses{outcome:5xx}
+    ✓ 'count>=0' count=0
+
+    ledger_responses{outcome:network}
+    ✓ 'count>=0' count=0
+
+
+  █ TOTAL RESULTS 
+
+    checks_total.......: 1026    34.161091/s
+    checks_succeeded...: 100.00% 1026 out of 1026
+    checks_failed......: 0.00%   0 out of 1026
+
+    ✓ authorize: 201 or 429
+    ✓ capture: 200 or 429
+    ✓ get: 200 or 429
+    ✓ refund: 200 or 429
+    ✓ void: 200 or 429
+    ✓ replay: same status
+    ✓ replay: byte-identical body
+    ✓ replay: flagged
+
+    CUSTOM
+    ledger_409...............................: 0      0/s
+      { code:concurrency_conflict }..........: 0      0/s
+      { code:conflict }......................: 0      0/s
+      { code:idempotency_key_in_progress }...: 0      0/s
+      { code:invalid_transition }............: 0      0/s
+    ledger_responses.........................: 954    31.763822/s
+      { outcome:2xx }........................: 954    31.763822/s
+      { outcome:409 }........................: 0      0/s
+      { outcome:429 }........................: 0      0/s
+      { outcome:4xx }........................: 0      0/s
+      { outcome:5xx }........................: 0      0/s
+      { outcome:network }....................: 0      0/s
+    mix_iterations...........................: 301    10.021919/s
+
+    HTTP
+    http_req_duration........................: avg=9.89ms  min=3.84ms  med=10.52ms max=40.99ms p(90)=15.93ms p(95)=16.94ms p(99)=18.66ms
+      { expected_response:true }.............: avg=9.89ms  min=3.84ms  med=10.52ms max=40.99ms p(90)=15.93ms p(95)=16.94ms p(99)=18.66ms
+      { name:authorize }.....................: avg=14.67ms min=9.62ms  med=14.99ms max=40.99ms p(90)=17.48ms p(95)=18.23ms p(99)=19.22ms
+      { name:capture }.......................: avg=11.12ms min=9.7ms   med=10.81ms max=20.19ms p(90)=12.65ms p(95)=13.09ms p(99)=14.26ms
+      { name:get }...........................: avg=4.5ms   min=3.84ms  med=4.37ms  max=7.09ms  p(90)=5.02ms  p(95)=5.22ms  p(99)=6.12ms 
+      { name:refund }........................: avg=11.12ms min=9.6ms   med=10.85ms max=14.44ms p(90)=12.48ms p(95)=12.82ms p(99)=13.93ms
+      { name:replay }........................: avg=5.75ms  min=5.05ms  med=5.5ms   max=7.57ms  p(90)=6.53ms  p(95)=6.8ms   p(99)=7.33ms 
+      { name:void }..........................: avg=9.73ms  min=8.77ms  med=9.63ms  max=12.06ms p(90)=10.35ms p(95)=10.51ms p(99)=11.51ms
+    http_req_failed..........................: 0.00%  0 out of 954
+    http_reqs................................: 954    31.763822/s
+
+    EXECUTION
+    iteration_duration.......................: avg=32.76ms min=14.68ms med=31.9ms  max=69.76ms p(90)=44.11ms p(95)=47.15ms p(99)=51.76ms
+    iterations...............................: 301    10.021919/s
+    vus......................................: 0      min=0        max=0  
+    vus_max..................................: 100    min=100      max=100
+
+    NETWORK
+    data_received............................: 528 kB 18 kB/s
+    data_sent................................: 261 kB 8.7 kB/s
+
+
+

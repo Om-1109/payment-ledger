@@ -1,0 +1,2 @@
+checked 37719 payments (all merchants) and the ledger sum
+ok: no invariant violations

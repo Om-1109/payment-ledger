@@ -1,0 +1,9 @@
+# Prometheus, scraped every 5 s, queried afterwards (UTC).
+# Prometheus runs in the same WSL2 VM: a stretch with no samples = the VM was paused.
+# Query: up (step 30 s), 18:17-18:58. Gaps over 60 s between samples:
+18:24:00 -> 18:28:30  (270 s)
+18:33:00 -> 18:46:00  (780 s)
+18:50:30 -> 18:52:30  (120 s)
+
+# Ramp window 18:08-18:17:30 (capacity measurement), step 5 s: gaps over 15 s:
+none (115 samples)

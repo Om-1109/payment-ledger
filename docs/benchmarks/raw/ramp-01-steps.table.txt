@@ -1,0 +1,6 @@
+  it/s  offered   done done %    2xx   429   5xx   p50 ms   p95 ms   p99 ms  rule
+    20     2400   2400   100%   7582     0     0       10       16       21  pass
+    24     2880   2880   100%   9205     0     0       10       14       19  pass
+    28     3360   3360   100%  10665     0     0       10       32      250  pass
+    32     3840   3840   100%  12212     0     0       10      176      269  pass
+capacity: 32 it/s (highest level passing >= 95% of offered completed and p95 < 500 ms, all lower ones too)

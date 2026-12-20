@@ -34,7 +34,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 PHASE=${1:-}
-RAW=${BENCH_OUT:-docs/benchmarks/raw}  # also mounted at /out in the k6 container
+# Absolute, because compose mounts it at /out in the k6 container, and Docker
+# reads a bare relative path ("docs/...", no "./") as a named volume, not a folder.
+RAW=$(realpath -m "${BENCH_OUT:-docs/benchmarks/raw}")
 export BENCH_OUT=$RAW
 WARMUP_DURATION=${WARMUP_DURATION:-30s}
 WARMUP_RATE=${WARMUP_RATE:-10}
@@ -123,8 +125,12 @@ case $PHASE in
     invariants ramp-00-warmup
     k6 ramp-01-steps mix.js -e EXECUTOR=ramp -e STEPS="$STEPS" -e RAMP_S="$RAMP_S" -e HOLD_S="$HOLD_S"
     invariants ramp-01-steps
-    uv run python -m loadtest.ramp_table "$RAW/ramp-01-steps.json" --hold-s "$HOLD_S" \
-      | tee "$RAW/ramp-01-steps.table.txt"
+    if [[ -f $RAW/ramp-01-steps.json ]]; then
+      uv run python -m loadtest.ramp_table "$RAW/ramp-01-steps.json" --hold-s "$HOLD_S" \
+        | tee "$RAW/ramp-01-steps.table.txt" || failed+=("ramp table")
+    else
+      failed+=("ramp-01-steps: no k6 summary, so no table (see ramp-01-steps.txt)")
+    fi
     finish
     ;;
   run)

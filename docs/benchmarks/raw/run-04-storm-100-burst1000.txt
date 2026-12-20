@@ -1,0 +1,95 @@
+ Container payment-ledger-k6-run-9eccf4778879 Creating 
+ Container payment-ledger-k6-run-9eccf4778879 Created 
+time="2026-12-20T19:10:05Z" level=info msg="storm: 100 VUs, burst 1000, merchant 77d9c159-cf1b-453f-8cf8-ce5053eb1c8a, customer 1bef3aa1-0844-4205-8b5e-b1da8c04891d" source=console
+
+
+  █ THRESHOLDS 
+
+    checks
+    ✓ 'rate==1' rate=100.00%
+
+    http_req_duration{name:storm_replay}
+    ✓ 'p(99)>=0' p(99)=657.09ms
+
+    http_req_duration{name:storm}
+    ✓ 'p(99)>=0' p(99)=728.98ms
+
+    ledger_409{code:concurrency_conflict}
+    ✓ 'count>=0' count=0
+
+    ledger_409{code:conflict}
+    ✓ 'count>=0' count=0
+
+    ledger_409{code:idempotency_key_in_progress}
+    ✓ 'count>=0' count=0
+
+    ledger_409{code:invalid_transition}
+    ✓ 'count>=0' count=0
+
+    ledger_responses{outcome:2xx}
+    ✓ 'count>=0' count=201
+
+    ledger_responses{outcome:409}
+    ✓ 'count>=0' count=0
+
+    ledger_responses{outcome:429}
+    ✓ 'count>=0' count=0
+
+    ledger_responses{outcome:4xx}
+    ✓ 'count>=0' count=0
+
+    ledger_responses{outcome:5xx}
+    ✓ 'count>=0' count=0
+
+    ledger_responses{outcome:network}
+    ✓ 'count>=0' count=0
+
+    storm_created
+    ✓ 'count==1' count=1
+
+
+  █ TOTAL RESULTS 
+
+    checks_total.......: 300     39.063939/s
+    checks_succeeded...: 100.00% 300 out of 300
+    checks_failed......: 0.00%   0 out of 300
+
+    ✓ storm: 201, 409 in progress or 429
+    ✓ replay: 201 Idempotent-Replayed
+    ✓ same payment as the replay
+
+    CUSTOM
+    ledger_409...............................: 0     0/s
+      { code:concurrency_conflict }..........: 0     0/s
+      { code:conflict }......................: 0     0/s
+      { code:idempotency_key_in_progress }...: 0     0/s
+      { code:invalid_transition }............: 0     0/s
+    ledger_responses.........................: 201   26.172839/s
+      { outcome:2xx }........................: 201   26.172839/s
+      { outcome:409 }........................: 0     0/s
+      { outcome:429 }........................: 0     0/s
+      { outcome:4xx }........................: 0     0/s
+      { outcome:5xx }........................: 0     0/s
+      { outcome:network }....................: 0     0/s
+    storm_created............................: 1     0.130213/s
+
+    HTTP
+    http_req_duration........................: avg=510.13ms min=19.2ms   med=519.44ms max=744.98ms p(90)=673.26ms p(95)=717.36ms p(99)=727.1ms 
+      { expected_response:true }.............: avg=510.13ms min=19.2ms   med=519.44ms max=744.98ms p(90)=673.26ms p(95)=717.36ms p(99)=727.1ms 
+      { name:storm_replay }..................: avg=480.53ms min=283.79ms med=484.12ms max=657.56ms p(90)=638.69ms p(95)=651.74ms p(99)=657.09ms
+      { name:storm }.........................: avg=544.63ms min=330.12ms med=549.63ms max=744.98ms p(90)=717.71ms p(95)=725.13ms p(99)=728.98ms
+    http_req_failed..........................: 0.00% 0 out of 201
+    http_reqs................................: 201   26.172839/s
+
+    EXECUTION
+    iteration_duration.......................: avg=7.48s    min=7.28s    med=7.48s    max=7.65s    p(90)=7.63s    p(95)=7.65s    p(99)=7.65s   
+    iterations...............................: 100   13.021313/s
+    vus......................................: 100   min=100      max=100
+    vus_max..................................: 100   min=100      max=100
+
+    NETWORK
+    data_received............................: 92 kB 12 kB/s
+    data_sent................................: 62 kB 8.1 kB/s
+
+
+

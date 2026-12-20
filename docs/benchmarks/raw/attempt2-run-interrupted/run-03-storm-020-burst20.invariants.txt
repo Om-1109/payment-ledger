@@ -1,0 +1,3 @@
+checked 48780 payments (all merchants) and the ledger sum
+ok: no invariant violations
+storm customer 1967f417-5c89-4f03-8909-3270a3d3cd54 has 1 payment(s)

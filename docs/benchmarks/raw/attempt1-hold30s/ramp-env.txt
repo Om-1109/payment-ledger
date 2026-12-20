@@ -1,0 +1,10 @@
+date:      2026-12-20T17:48:39Z
+git:       ae80722 (+ uncommitted changes)
+host:      12 CPUs, 7 GiB RAM, kernel 6.6.87.2-microsoft-standard-WSL2
+docker:    29.10.2
+python:    Python 3.12.16
+postgres:  postgres (PostgreSQL) 16.13
+redis:     v=7.4.9
+k6:        k6 v2.4.0 (commit/dd9395906d, go1.27.3, linux/amd64)
+api:       1 uvicorn worker; DB_POOL_SIZE=5 (default)
+ramp:      STEPS="10 15 20 25 30 35 40 50 60" it/s, 5s ramp + 30s hold each, after a 30s warm-up at 10 it/s
