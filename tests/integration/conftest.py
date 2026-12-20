@@ -10,6 +10,7 @@ behaviour we need to prove.
 
 import uuid
 from collections.abc import Iterator
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import httpx2
@@ -18,11 +19,13 @@ from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, create_engine, insert
+from sqlalchemy.orm import Session
 from testcontainers.community.postgres import PostgresContainer
 
 from ledger.config import Settings
 from ledger.main import create_app
-from ledger.models import EntryKind, LedgerEntry, Payment
+from ledger.models import Account, EntryKind, LedgerEntry, OwnerType, Payment
+from ledger.services.api_keys import create_merchant_with_key
 from ledger.services.state_machine import PaymentStatus
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -62,10 +65,50 @@ def client(database_url: str) -> Iterator[TestClient]:
         yield c
 
 
-def create_account(client: httpx2.Client, owner_type: str = "customer") -> uuid.UUID:
-    resp = client.post("/v1/accounts", json={"owner_type": owner_type})
+@dataclass(frozen=True, slots=True)
+class Merchant:
+    """A merchant account and one active API key for it."""
+
+    id: uuid.UUID
+    api_key: str = field(repr=False)  # a secret: keep it out of failure output
+    key_id: uuid.UUID
+
+    @property
+    def headers(self) -> dict[str, str]:
+        return {"Authorization": f"Bearer {self.api_key}"}
+
+    @property
+    def actor(self) -> str:
+        """What the audit log records for this merchant's requests."""
+        return f"api_key:{self.key_id}"
+
+
+def create_merchant(engine: Engine) -> Merchant:
+    """A new merchant + key, the way the admin CLI makes them (the API can't)."""
+    with Session(engine) as session, session.begin():
+        issued = create_merchant_with_key(session)
+    return Merchant(issued.merchant_id, issued.plaintext, issued.key_id)
+
+
+def create_customer(client: httpx2.Client, merchant: Merchant) -> uuid.UUID:
+    """A new customer account, through the API, as ``merchant``."""
+    resp = client.post("/v1/accounts", json={}, headers=merchant.headers)
     assert resp.status_code == 201, resp.text
     return uuid.UUID(resp.json()["id"])
+
+
+def insert_account(engine: Engine, owner_type: str = "customer") -> uuid.UUID:
+    """Insert an accounts row directly (bypassing the API and auth) and return its id.
+
+    For tests about the schema or the services, not the HTTP layer.
+    """
+    with engine.begin() as conn:
+        account_id: uuid.UUID = conn.execute(
+            insert(Account)
+            .values(owner_type=OwnerType(owner_type), currency="INR")
+            .returning(Account.id)
+        ).scalar_one()
+    return account_id
 
 
 def insert_payment(

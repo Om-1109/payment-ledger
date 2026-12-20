@@ -2,9 +2,9 @@
 
 Why a wrapper: the stateful and concurrent tests send thousands of requests.
 They should describe *what* they do (``capture(pid)``), not how a request is
-built. Step 6 changes how a merchant identifies itself (a Bearer API key
-instead of ``merchant_id`` in the body/query). With this wrapper, that change
-is made here only, not in every rule of every test.
+built. When auth arrived (Week 3 step 6: a Bearer API key instead of
+``merchant_id`` in the body/query), this file was the only place the
+property tests needed changing.
 
 It works with any ``httpx2.Client``: FastAPI's ``TestClient`` (in-process) or
 a plain ``httpx2.Client`` pointed at a real uvicorn server (concurrency).
@@ -18,6 +18,8 @@ from typing import Any
 
 import httpx2
 
+from tests.integration.conftest import Merchant
+
 
 def new_key() -> str:
     return f"prop-{uuid.uuid4()}"
@@ -26,13 +28,17 @@ def new_key() -> str:
 @dataclass(frozen=True, slots=True)
 class PaymentsClient:
     http: httpx2.Client
-    merchant_id: uuid.UUID
+    merchant: Merchant  # every request is sent with this merchant's API key
+
+    @property
+    def merchant_id(self) -> uuid.UUID:
+        return self.merchant.id
 
     def _post(self, path: str, body: dict[str, Any], key: str | None) -> httpx2.Response:
         return self.http.post(
             path,
-            json={"merchant_id": str(self.merchant_id), **body},
-            headers={"Idempotency-Key": key or new_key()},
+            json=body,
+            headers={**self.merchant.headers, "Idempotency-Key": key or new_key()},
         )
 
     def authorize(
@@ -58,6 +64,4 @@ class PaymentsClient:
         return self._post(f"/v1/payments/{payment_id}/void", {}, key)
 
     def get(self, payment_id: uuid.UUID) -> httpx2.Response:
-        return self.http.get(
-            f"/v1/payments/{payment_id}", params={"merchant_id": str(self.merchant_id)}
-        )
+        return self.http.get(f"/v1/payments/{payment_id}", headers=self.merchant.headers)

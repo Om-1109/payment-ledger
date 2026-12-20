@@ -28,7 +28,13 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import DBAPIError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from ledger.services.errors import Conflict, DomainError, NotFound, Unprocessable
+from ledger.services.errors import (
+    Conflict,
+    DomainError,
+    NotFound,
+    Unauthenticated,
+    Unprocessable,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +49,7 @@ class ErrorSpec:
     code: str
     message: str
     retry_after_s: int | None = None  # set for errors where retrying may succeed
+    www_authenticate: str | None = None  # set on 401s (RFC 6750)
 
 
 INTERNAL = ErrorSpec(500, "internal_error", "internal server error")
@@ -82,6 +89,7 @@ def classify_db_error(sqlstate: str | None, constraint_name: str | None) -> Erro
 
 
 _DOMAIN_STATUS: dict[type[DomainError], int] = {
+    Unauthenticated: status.HTTP_401_UNAUTHORIZED,
     NotFound: status.HTTP_404_NOT_FOUND,
     Conflict: status.HTTP_409_CONFLICT,
     Unprocessable: status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -97,7 +105,12 @@ def domain_status(exc: DomainError) -> int:
 
 
 def domain_error_spec(exc: DomainError) -> ErrorSpec:
-    return ErrorSpec(domain_status(exc), exc.code, exc.message)
+    challenge = None
+    if isinstance(exc, Unauthenticated):
+        # RFC 6750: a bare "Bearer" when no token was sent; error="invalid_token"
+        # when one was sent but is unknown, malformed or revoked.
+        challenge = 'Bearer error="invalid_token"' if exc.invalid_token else "Bearer"
+    return ErrorSpec(domain_status(exc), exc.code, exc.message, www_authenticate=challenge)
 
 
 def error_body(spec: ErrorSpec) -> dict[str, Any]:
@@ -108,8 +121,12 @@ def error_response(spec: ErrorSpec, details: object = None) -> JSONResponse:
     body: dict[str, object] = {"code": spec.code, "message": spec.message}
     if details is not None:
         body["details"] = details
-    headers = {"Retry-After": str(spec.retry_after_s)} if spec.retry_after_s is not None else None
-    return JSONResponse({"error": body}, status_code=spec.status_code, headers=headers)
+    headers: dict[str, str] = {}
+    if spec.retry_after_s is not None:
+        headers["Retry-After"] = str(spec.retry_after_s)
+    if spec.www_authenticate is not None:
+        headers["WWW-Authenticate"] = spec.www_authenticate
+    return JSONResponse({"error": body}, status_code=spec.status_code, headers=headers or None)
 
 
 _HTTP_CODES = {404: "not_found", 405: "method_not_allowed", 422: "validation_error"}

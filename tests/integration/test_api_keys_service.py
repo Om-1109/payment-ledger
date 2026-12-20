@@ -6,7 +6,6 @@ import uuid
 from collections.abc import Iterator
 
 import pytest
-from fastapi.testclient import TestClient
 from sqlalchemy import Engine, select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
@@ -15,7 +14,7 @@ from ledger.models import ApiKey
 from ledger.services import api_keys as svc
 from ledger.services.errors import DomainError, NotFound
 from ledger.services.payments import InvalidAccount
-from tests.integration.conftest import create_account
+from tests.integration.conftest import insert_account
 
 
 @pytest.fixture
@@ -30,8 +29,10 @@ def issue(session: Session) -> svc.IssuedKey:
 
 
 def lookup(session: Session, plaintext: str) -> uuid.UUID | None:
+    """The merchant that the key authenticates as, or None."""
     with session.begin():
-        return svc.find_active_merchant(session, plaintext)
+        found = svc.authenticate(session, plaintext)
+    return None if found is None else found.merchant_id
 
 
 def revoke(session: Session, key_id: uuid.UUID) -> None:
@@ -43,6 +44,14 @@ def test_new_merchant_key_finds_its_merchant(session: Session) -> None:
     key = issue(session)
     assert key.plaintext.startswith(key.prefix)
     assert lookup(session, key.plaintext) == key.merchant_id
+
+
+def test_authenticate_says_which_key_and_gives_the_audit_actor(session: Session) -> None:
+    key = issue(session)
+    with session.begin():
+        found = svc.authenticate(session, key.plaintext)
+    assert found == svc.AuthenticatedMerchant(merchant_id=key.merchant_id, key_id=key.key_id)
+    assert found.actor == f"api_key:{key.key_id}"
 
 
 def test_the_plaintext_is_never_stored(session: Session, engine: Engine) -> None:
@@ -64,8 +73,8 @@ def test_second_key_for_the_same_merchant(session: Session) -> None:
     assert lookup(session, first.plaintext) == first.merchant_id
 
 
-def test_customer_accounts_cannot_get_keys(session: Session, client: TestClient) -> None:
-    customer = create_account(client, "customer")
+def test_customer_accounts_cannot_get_keys(session: Session, engine: Engine) -> None:
+    customer = insert_account(engine, "customer")
     with pytest.raises(InvalidAccount), session.begin():
         svc.create_key(session, customer)
 

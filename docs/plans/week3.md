@@ -1,6 +1,6 @@
 # Week 3 plan: property tests, API-key auth, Redis rate limiting, lock timeout
 
-- **Status:** steps 1–5 done, step 6 next.
+- **Status:** steps 1–6 done, step 7 next.
 - **Updated:** 2026-12-20
 - **How we work** (CLAUDE.md): one step at a time. After each step: 3–5 bullets
   on what and why, a command to verify, a Conventional Commit message, then
@@ -86,7 +86,13 @@
    **ADR 0004 + migration 0005 `api_keys`** (id, merchant_id FK, prefix,
    key_hash UNIQUE, created_at, revoked_at) + model + CLI + tests.
    Run a downgrade/upgrade round trip and `alembic check`.
-6. **Bearer auth dependency.** Take `merchant_id` out of bodies and the GET
+6. **Done.** `api/auth.py` on whole routers, in its own read-only transaction
+   (CLAUDE.md rule reworded). Actor `api_key:<key_id>`. `POST /v1/accounts`
+   only creates customers. `services/accounts.create_account()` no longer
+   commits, and balance 404 is a `NotFound` (was `HTTPException`). A guard
+   test walks the OpenAPI schema; shown to fail when a router's auth is
+   removed. Original plan:
+   **Bearer auth dependency.** Take `merchant_id` out of bodies and the GET
    query. Missing or wrong key -> 401 + `WWW-Authenticate: Bearer`, in our
    error shape. The actor comes from the key. Update `PaymentsClient` and all
    tests. Another merchant's payment stays 404. D2 rules for `/v1/accounts`.

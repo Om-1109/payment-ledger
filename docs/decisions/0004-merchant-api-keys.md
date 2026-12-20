@@ -65,6 +65,14 @@ Option 4.
   never see a key that wasn't saved.
 - "The account is a merchant, not a customer" is checked in the service,
   as for payments. The FK only proves the account exists.
+- **Using the key** (Week 3 step 6): every `/v1` route requires
+  `Authorization: Bearer <key>`. The lookup runs in its own read-only
+  transaction before the handler's write transaction. The merchant comes
+  from the key, never from the request: a `merchant_id` in a body is a 422.
+  The audit actor is `api_key:<key_id>`. Missing credentials give 401 +
+  `WWW-Authenticate: Bearer`; unknown, malformed or revoked keys give 401 +
+  `WWW-Authenticate: Bearer error="invalid_token"` (RFC 6750), all with the
+  same message.
 
 ## Consequences
 
@@ -79,8 +87,6 @@ Option 4.
 - One indexed lookup per request.
 - Keys can't be shown again. A merchant who loses one must get a new one.
 - **Planned (not done yet):**
-  - the API doesn't use keys yet: `merchant_id` still comes from the request
-    until Week 3 step 6 adds the Bearer auth dependency;
   - no per-key scopes or expiry;
   - no `last_used_at`;
   - no admin API (the CLI needs DB access);

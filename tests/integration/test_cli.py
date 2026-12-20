@@ -6,14 +6,13 @@ import sys
 import uuid
 
 import pytest
-from fastapi.testclient import TestClient
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
 from ledger import cli
 from ledger.config import Settings
-from ledger.services.api_keys import find_active_merchant
-from tests.integration.conftest import REPO_ROOT, create_account
+from ledger.services.api_keys import authenticate
+from tests.integration.conftest import REPO_ROOT, insert_account
 
 
 def run(
@@ -31,7 +30,8 @@ def run(
 
 def active_merchant(engine: Engine, plaintext: str) -> uuid.UUID | None:
     with Session(engine) as s, s.begin():
-        return find_active_merchant(s, plaintext)
+        found = authenticate(s, plaintext)
+    return None if found is None else found.merchant_id
 
 
 def test_create_merchant_prints_a_working_key_once(
@@ -56,9 +56,9 @@ def test_create_key_for_an_existing_merchant(
 
 
 def test_create_key_for_a_customer_is_refused_and_prints_no_key(
-    database_url: str, client: TestClient, capsys: pytest.CaptureFixture[str]
+    database_url: str, engine: Engine, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    customer = create_account(client, "customer")
+    customer = insert_account(engine, "customer")
     code, out, err = run(database_url, capsys, "create-key", "--merchant-id", str(customer))
     assert code == 1
     assert out == {}

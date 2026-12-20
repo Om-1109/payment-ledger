@@ -1,14 +1,24 @@
 """Unit tests for mapping DB and domain errors to HTTP (no DB, no app)."""
 
+import json
+
 import pytest
 
 from ledger.api.errors import (
     IDEMPOTENCY_STORED_CONSTRAINT,
     LEDGER_BALANCED_CONSTRAINT,
     classify_db_error,
+    domain_error_spec,
     domain_status,
+    error_response,
 )
-from ledger.services.errors import Conflict, DomainError, NotFound, Unprocessable
+from ledger.services.errors import (
+    Conflict,
+    DomainError,
+    NotFound,
+    Unauthenticated,
+    Unprocessable,
+)
 from ledger.services.state_machine import InvalidTransition, PaymentAction, PaymentStatus
 
 
@@ -68,3 +78,29 @@ def test_invalid_transition_code() -> None:
     exc = InvalidTransition(PaymentStatus.CAPTURED, PaymentAction.VOID)
     assert exc.code == "invalid_transition"
     assert exc.message == "cannot void a payment that is captured"
+
+
+@pytest.mark.parametrize(
+    ("invalid_token", "challenge"),
+    [(False, "Bearer"), (True, 'Bearer error="invalid_token"')],
+    ids=["no-credentials", "bad-credentials"],
+)
+def test_unauthenticated_is_401_with_an_rfc6750_challenge(
+    invalid_token: bool, challenge: str
+) -> None:
+    spec = domain_error_spec(Unauthenticated("no", invalid_token=invalid_token))
+    assert (spec.status_code, spec.code, spec.www_authenticate) == (
+        401,
+        "unauthenticated",
+        challenge,
+    )
+
+    resp = error_response(spec)
+    assert resp.headers["WWW-Authenticate"] == challenge
+    assert json.loads(bytes(resp.body)) == {"error": {"code": "unauthenticated", "message": "no"}}
+
+
+def test_other_errors_have_no_challenge() -> None:
+    spec = domain_error_spec(NotFound("x"))
+    assert spec.www_authenticate is None
+    assert "WWW-Authenticate" not in error_response(spec).headers

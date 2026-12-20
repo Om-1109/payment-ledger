@@ -11,7 +11,7 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from ledger.models import AuditLog, IdempotencyKey
 from ledger.services.state_machine import PaymentStatus
-from tests.integration.conftest import create_account, insert_payment, post_entries
+from tests.integration.conftest import insert_account, insert_payment, post_entries
 
 CHECK_VIOLATION = "23514"
 RESTRICT_VIOLATION = "23001"
@@ -45,8 +45,8 @@ def store(conn: Connection, row_id: uuid.UUID) -> None:
 
 
 @pytest.fixture
-def merchant(client: TestClient) -> uuid.UUID:
-    return create_account(client, "merchant")
+def merchant(engine: Engine) -> uuid.UUID:
+    return insert_account(engine, "merchant")
 
 
 class TestIdempotencyKeys:
@@ -91,7 +91,7 @@ class TestIdempotencyKeys:
         assert diag(exc_info.value) == (UNIQUE_VIOLATION, "uq_idempotency_keys_merchant_id")
 
     def test_same_key_different_merchants_is_fine(self, engine: Engine, client: TestClient) -> None:
-        m1, m2 = create_account(client, "merchant"), create_account(client, "merchant")
+        m1, m2 = insert_account(engine, "merchant"), insert_account(engine, "merchant")
         with engine.begin() as conn:
             store(conn, claim(conn, m1, "shared"))
             store(conn, claim(conn, m2, "shared"))
@@ -145,7 +145,7 @@ class TestAuditLog:
     @pytest.fixture
     def payment(self, engine: Engine, client: TestClient, merchant: uuid.UUID) -> uuid.UUID:
         return insert_payment(
-            engine, merchant, create_account(client), status=PaymentStatus.AUTHORIZED
+            engine, merchant, insert_account(engine), status=PaymentStatus.AUTHORIZED
         )
 
     def test_first_row_has_no_from_status(self, engine: Engine, payment: uuid.UUID) -> None:
@@ -205,7 +205,7 @@ def test_ledger_message_still_names_its_table(
     engine: Engine, client: TestClient, merchant: uuid.UUID
 ) -> None:
     """0004 generalised the 0002 function; the ledger must still be protected."""
-    customer = create_account(client)
+    customer = insert_account(engine)
     pid = insert_payment(engine, merchant, customer, 100)
     post_entries(engine, pid, [(customer, -100), (merchant, 100)])
 

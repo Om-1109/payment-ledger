@@ -15,8 +15,9 @@ response and every replay are byte-for-byte identical: JSONB doesn't keep key
 order, so re-serialising the stored body any other way could differ.
 Replays carry ``Idempotent-Replayed: true``.
 
-merchant_id comes from the request (body, or query for GET) until Week 3 adds
-real authentication.
+Who is calling comes from the API key (``api/auth.py``), required by the
+router itself: ``merchant_id`` is never read from the request. The audit
+actor is the key (``api_key:<key_id>``).
 """
 
 import json
@@ -24,14 +25,15 @@ import uuid
 from collections.abc import Callable
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Header, Query, Request, Response, status
+from fastapi import APIRouter, Depends, Header, Request, Response, status
 from sqlalchemy.orm import Session
 
+from ledger.api.auth import REQUIRE_MERCHANT, MerchantDep
 from ledger.api.errors import domain_error_spec, error_body
 from ledger.api.schemas import (
+    EmptyBody,
     ErrorOut,
     LedgerEntryOut,
-    MerchantRequest,
     PaymentCreate,
     PaymentDetailOut,
     PaymentOut,
@@ -50,7 +52,7 @@ from ledger.services.idempotency import (
     run_idempotent,
 )
 
-router = APIRouter(prefix="/v1/payments", tags=["payments"])
+router = APIRouter(prefix="/v1/payments", tags=["payments"], dependencies=[REQUIRE_MERCHANT])
 
 SessionDep = Annotated[Session, Depends(get_session)]
 IdempotencyKeyHeader = Annotated[
@@ -64,7 +66,7 @@ IdempotencyKeyHeader = Annotated[
 ]
 
 ERRORS: dict[int | str, dict[str, Any]] = {
-    code: {"model": ErrorOut} for code in (404, 409, 422, 500, 503)
+    code: {"model": ErrorOut} for code in (401, 404, 409, 422, 500, 503)
 }
 
 
@@ -129,6 +131,7 @@ def _run(
 )
 def create_payment(
     body: PaymentCreate,
+    merchant: MerchantDep,
     idempotency_key: IdempotencyKeyHeader,
     request: Request,
     session: SessionDep,
@@ -138,16 +141,16 @@ def create_payment(
         request,
         session,
         settings,
-        merchant_id=body.merchant_id,
+        merchant_id=merchant.merchant_id,
         key=idempotency_key,
         body=body.model_dump(mode="json"),
         success_status=status.HTTP_201_CREATED,
         operation=lambda: svc.authorize(
             session,
-            merchant_id=body.merchant_id,
+            merchant_id=merchant.merchant_id,
             customer_id=body.customer_id,
             amount_paise=body.amount_paise,
-            actor=f"merchant:{body.merchant_id}",
+            actor=merchant.actor,
         ),
     )
 
@@ -160,25 +163,26 @@ def create_payment(
 )
 def capture_payment(
     payment_id: uuid.UUID,
-    body: MerchantRequest,
+    merchant: MerchantDep,
     idempotency_key: IdempotencyKeyHeader,
     request: Request,
     session: SessionDep,
     settings: SettingsDep,
+    body: EmptyBody | None = None,
 ) -> Response:
     return _run(
         request,
         session,
         settings,
-        merchant_id=body.merchant_id,
+        merchant_id=merchant.merchant_id,
         key=idempotency_key,
-        body=body.model_dump(mode="json"),
+        body=(body or EmptyBody()).model_dump(mode="json"),  # no body == {}
         success_status=status.HTTP_200_OK,
         operation=lambda: svc.capture(
             session,
             payment_id=payment_id,
-            merchant_id=body.merchant_id,
-            actor=f"merchant:{body.merchant_id}",
+            merchant_id=merchant.merchant_id,
+            actor=merchant.actor,
         ),
     )
 
@@ -191,26 +195,28 @@ def capture_payment(
 )
 def refund_payment(
     payment_id: uuid.UUID,
-    body: RefundCreate,
+    merchant: MerchantDep,
     idempotency_key: IdempotencyKeyHeader,
     request: Request,
     session: SessionDep,
     settings: SettingsDep,
+    body: RefundCreate | None = None,
 ) -> Response:
+    refund = body or RefundCreate()  # no body == {} == refund everything left
     return _run(
         request,
         session,
         settings,
-        merchant_id=body.merchant_id,
+        merchant_id=merchant.merchant_id,
         key=idempotency_key,
-        body=body.model_dump(mode="json"),
+        body=refund.model_dump(mode="json"),
         success_status=status.HTTP_200_OK,
         operation=lambda: svc.refund(
             session,
             payment_id=payment_id,
-            merchant_id=body.merchant_id,
-            amount_paise=body.amount_paise,
-            actor=f"merchant:{body.merchant_id}",
+            merchant_id=merchant.merchant_id,
+            amount_paise=refund.amount_paise,
+            actor=merchant.actor,
         ),
     )
 
@@ -223,25 +229,26 @@ def refund_payment(
 )
 def void_payment(
     payment_id: uuid.UUID,
-    body: MerchantRequest,
+    merchant: MerchantDep,
     idempotency_key: IdempotencyKeyHeader,
     request: Request,
     session: SessionDep,
     settings: SettingsDep,
+    body: EmptyBody | None = None,
 ) -> Response:
     return _run(
         request,
         session,
         settings,
-        merchant_id=body.merchant_id,
+        merchant_id=merchant.merchant_id,
         key=idempotency_key,
-        body=body.model_dump(mode="json"),
+        body=(body or EmptyBody()).model_dump(mode="json"),  # no body == {}
         success_status=status.HTTP_200_OK,
         operation=lambda: svc.void(
             session,
             payment_id=payment_id,
-            merchant_id=body.merchant_id,
-            actor=f"merchant:{body.merchant_id}",
+            merchant_id=merchant.merchant_id,
+            actor=merchant.actor,
         ),
     )
 
@@ -254,7 +261,7 @@ def void_payment(
 )
 def get_payment(
     payment_id: uuid.UUID,
-    merchant_id: Annotated[uuid.UUID, Query(description="Until Week 3 auth")],
+    merchant: MerchantDep,
     session: SessionDep,
 ) -> PaymentDetailOut:
     with session.begin():
@@ -262,7 +269,7 @@ def get_payment(
         # refund committing between our two SELECTs could show refunded_paise
         # without its entries. REPEATABLE READ = one snapshot for the whole read.
         session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
-        result = svc.get_payment(session, payment_id=payment_id, merchant_id=merchant_id)
+        result = svc.get_payment(session, payment_id=payment_id, merchant_id=merchant.merchant_id)
     return PaymentDetailOut(
         **PaymentOut.model_validate(result.payment).model_dump(),
         entries=[LedgerEntryOut.model_validate(e) for e in result.entries],

@@ -9,13 +9,12 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from fastapi.testclient import TestClient
 from sqlalchemy import Engine, delete, insert, select, text, update
 from sqlalchemy.exc import DBAPIError
 
 from ledger.models import ApiKey
 from ledger.services.api_keys import generate_key
-from tests.integration.conftest import create_account
+from tests.integration.conftest import insert_account
 
 CHECK_VIOLATION = "23514"
 FK_VIOLATION = "23503"
@@ -31,8 +30,8 @@ def diag(exc: DBAPIError) -> tuple[str | None, str | None]:
 
 
 @pytest.fixture
-def merchant(client: TestClient) -> uuid.UUID:
-    return create_account(client, "merchant")
+def merchant(engine: Engine) -> uuid.UUID:
+    return insert_account(engine, "merchant")
 
 
 def add_key(engine: Engine, merchant: uuid.UUID, **override: Any) -> uuid.UUID:
@@ -142,14 +141,14 @@ class TestRevokeOnlyOnce:
 
     @pytest.mark.parametrize("column", ["key_hash", "prefix", "merchant_id"])
     def test_other_columns_are_frozen(
-        self, engine: Engine, client: TestClient, merchant: uuid.UUID, column: str
+        self, engine: Engine, merchant: uuid.UUID, column: str
     ) -> None:
         key_id = add_key(engine, merchant)
         other = generate_key()
         new_value: Any = {
             "key_hash": other.key_hash,
             "prefix": other.prefix,
-            "merchant_id": create_account(client, "merchant"),
+            "merchant_id": insert_account(engine, "merchant"),
         }[column]
         stmt = update(ApiKey).where(ApiKey.id == key_id).values({column: new_value})
         assert rejected(engine, stmt)[0] == RESTRICT_VIOLATION

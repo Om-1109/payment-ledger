@@ -33,3 +33,17 @@ class Unprocessable(DomainError):  # noqa: N818
     """The request is well-formed but its values can't be accepted."""
 
     code = "unprocessable"
+
+
+class Unauthenticated(DomainError):  # noqa: N818
+    """No usable credentials. ``invalid_token``: some were sent, but they're wrong.
+
+    Raised by the API's auth dependency, never inside an idempotent operation,
+    so a 401 is never stored as a replayable response.
+    """
+
+    code = "unauthenticated"
+
+    def __init__(self, message: str, *, invalid_token: bool) -> None:
+        super().__init__(message)
+        self.invalid_token = invalid_token

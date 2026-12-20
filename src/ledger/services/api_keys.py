@@ -50,6 +50,16 @@ class NewKey:
 
 
 @dataclass(frozen=True, slots=True)
+class AuthenticatedMerchant:
+    merchant_id: uuid.UUID
+    key_id: uuid.UUID  # which key acted: recorded as the audit actor
+
+    @property
+    def actor(self) -> str:
+        return f"api_key:{self.key_id}"
+
+
+@dataclass(frozen=True, slots=True)
 class IssuedKey:
     key_id: uuid.UUID
     merchant_id: uuid.UUID
@@ -97,15 +107,20 @@ def create_merchant_with_key(session: Session) -> IssuedKey:
     return create_key(session, merchant.id)
 
 
-def find_active_merchant(session: Session, plaintext: str) -> uuid.UUID | None:
-    """The merchant that owns this key, or None if it's unknown, malformed or revoked."""
+def authenticate(session: Session, plaintext: str) -> AuthenticatedMerchant | None:
+    """Who is calling: the active key's merchant and key id, or None.
+
+    None covers unknown, malformed and revoked keys alike. The caller turns
+    all of them into the same 401, so an attacker can't tell them apart.
+    """
     if not looks_like_key(plaintext):
         return None
-    return session.scalar(
-        select(ApiKey.merchant_id).where(
+    row = session.execute(
+        select(ApiKey.merchant_id, ApiKey.id).where(
             ApiKey.key_hash == hash_key(plaintext), ApiKey.revoked_at.is_(None)
         )
-    )
+    ).one_or_none()
+    return None if row is None else AuthenticatedMerchant(merchant_id=row[0], key_id=row[1])
 
 
 def revoke_key(session: Session, key_id: uuid.UUID) -> ApiKey:

@@ -8,19 +8,20 @@ import uuid
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import Engine
 
-from tests.integration.conftest import create_account
+from tests.integration.conftest import create_customer, create_merchant
 from tests.integration.payments_client import PaymentsClient
 
 
 @pytest.fixture
-def api(client: TestClient) -> PaymentsClient:
-    return PaymentsClient(client, create_account(client, "merchant"))
+def api(client: TestClient, engine: Engine) -> PaymentsClient:
+    return PaymentsClient(client, create_merchant(engine))
 
 
 @pytest.fixture
-def customer(client: TestClient) -> uuid.UUID:
-    return create_account(client, "customer")
+def customer(client: TestClient, api: PaymentsClient) -> uuid.UUID:
+    return create_customer(client, api.merchant)
 
 
 def test_full_lifecycle_through_the_client(api: PaymentsClient, customer: uuid.UUID) -> None:
@@ -38,6 +39,7 @@ def test_full_lifecycle_through_the_client(api: PaymentsClient, customer: uuid.U
 
     detail = api.get(pid)
     assert detail.status_code == 200
+    assert detail.json()["merchant_id"] == str(api.merchant_id)  # the key's merchant
     assert sum(e["amount_paise"] for e in detail.json()["entries"]) == 0
 
 

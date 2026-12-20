@@ -51,7 +51,7 @@ from ledger.config import Settings
 from ledger.main import create_app
 from ledger.models import Payment
 from ledger.services.state_machine import PaymentStatus
-from tests.integration.conftest import create_account
+from tests.integration.conftest import create_customer, create_merchant
 from tests.integration.invariants import assert_invariants
 from tests.integration.payments_client import PaymentsClient
 
@@ -121,10 +121,10 @@ class PaymentsMachine(RuleBasedStateMachine):
     def __init__(self) -> None:
         super().__init__()
         # Fresh accounts per example: isolation by new UUIDs (see conftest).
-        self.merchant = create_account(self.client, "merchant")
-        self.customer = create_account(self.client, "customer")
+        self.merchant = create_merchant(self.engine)
+        self.customer = create_customer(self.client, self.merchant)
         self.api = PaymentsClient(self.client, self.merchant)
-        self.intruder = PaymentsClient(self.client, create_account(self.client, "merchant"))
+        self.intruder = PaymentsClient(self.client, create_merchant(self.engine))
         self.model: dict[uuid.UUID, Expected] = {}
 
     # ------------------------------------------------------------ helpers
@@ -297,7 +297,7 @@ class PaymentsMachine(RuleBasedStateMachine):
             n = conn.scalar(
                 select(func.count())
                 .select_from(Payment)
-                .where(Payment.merchant_id == self.merchant)
+                .where(Payment.merchant_id == self.merchant.id)
             )
         assert n == len(self.model), f"{n} payments in the DB, model expects {len(self.model)}"
 
@@ -332,12 +332,12 @@ def test_invalid_authorize_amounts_are_rejected_and_create_nothing(
     shared_client: TestClient, engine: Engine, amount: float
 ) -> None:
     """Bad input, not a state move, so it lives outside the state machine."""
-    merchant = create_account(shared_client, "merchant")
+    merchant = create_merchant(engine)
     api = PaymentsClient(shared_client, merchant)
-    resp = api.authorize(create_account(shared_client, "customer"), amount)  # type: ignore[arg-type]
+    resp = api.authorize(create_customer(shared_client, merchant), amount)  # type: ignore[arg-type]
     assert (resp.status_code, error_code(resp)) == (422, "validation_error"), resp.text
     with engine.connect() as conn:
         n = conn.scalar(
-            select(func.count()).select_from(Payment).where(Payment.merchant_id == merchant)
+            select(func.count()).select_from(Payment).where(Payment.merchant_id == merchant.id)
         )
     assert n == 0

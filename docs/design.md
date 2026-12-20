@@ -18,18 +18,20 @@
     ₹1,000.
   - Two requests touch the same data at the same moment. Without care, one
     update can overwrite the other.
-- **What exists today (Week 2):**
+- **What exists today (Week 3, step 6):**
   - accounts, and an append-only double-entry ledger that the database forces
     to balance;
   - payments with a state machine (authorize, capture, refund, void);
   - idempotency keys on every write, and an append-only audit log;
-  - row locking, so concurrent requests on one payment run one at a time.
+  - row locking, so concurrent requests on one payment run one at a time;
+  - merchant API keys (`Authorization: Bearer sk_...`, ADR 0004); the
+    merchant comes from the key, never from the request.
 - **What the tests prove about double charges** (see §11): retried and
   concurrent requests with the same `Idempotency-Key` act once; concurrent
   captures or refunds with *different* keys can't capture twice or refund more
   than was captured.
-- **Not built yet:** authentication (Week 3; today `merchant_id` is sent in
-  the request), rate limiting, retention of old idempotency keys.
+- **Not built yet:** rate limiting (Week 3), retention of old idempotency
+  keys, customer or admin access to the API.
 - **Out of scope:** real card networks, multiple currencies, FX, payouts to
   banks, partial capture.
 
@@ -99,7 +101,8 @@
 
 **`audit_log`** (migration `0004`): append-only history of status changes.
 - `payment_id` (FK -> `payments`), `from_status` (NULL for the first row),
-  `to_status`, `actor` (today `merchant:<uuid>`; Week 3: the auth subject),
+  `to_status`, `actor` (`api_key:<key_id>`: the key that made the change;
+  rows written before Week 3 step 6 say `merchant:<uuid>`),
   `at`.
 - Written in the same transaction as the change it records, so the log and the
   `payments` table can't disagree.
@@ -114,8 +117,7 @@ merchant.
   (`python -m ledger.cli create-merchant | create-key | revoke-key`).
 - A trigger makes revoking the only allowed change, once. No un-revoking,
   edits, DELETE or TRUNCATE.
-- **Planned (Week 3 step 6):** the API authenticates with these keys. Until
-  then, `merchant_id` still comes from the request.
+- Every `/v1` request is authenticated with one of these keys (§7).
 
 ### Relationships
 
@@ -248,9 +250,21 @@ accounts 1 ──< api_keys                  (merchant_id)
 ## 7. Request lifecycle, transactions and errors
 
 - Each request gets its own `Session`. Writes happen inside
-  `with session.begin():`, **one transaction per request**: the idempotency
-  key, the status change, the ledger entries and the audit row all commit
-  together, or nothing does. Services never begin or commit; the router does.
+  `with session.begin():`, **one write transaction per request**: the
+  idempotency key, the status change, the ledger entries and the audit row
+  all commit together, or nothing does. Services never begin or commit; the
+  router does.
+- **Authentication runs first, in its own read-only transaction**
+  (`api/auth.py`, attached to whole routers so no endpoint can forget it):
+  hash the Bearer key, look it up by its UNIQUE index, commit. Only then does
+  the handler open the write transaction. So a request with a bad key never
+  touches the write path: a 401 claims no idempotency key, is never stored,
+  and a retry with a good key runs for real (tested). A revoke applies to
+  every request whose auth lookup starts after it commits.
+  - Order today: auth -> body validation -> write transaction. (Week 3 step 8
+    puts rate limiting between auth and the write transaction.)
+  - Unknown, malformed and revoked keys all get the same 401, so they can't
+    be told apart from outside.
 - **Commit before responding.** The COMMIT happens inside the handler, before
   the response is built. If it fails (for example, the deferred trigger
   rejects it), the exception leaves the handler, the transaction is rolled
@@ -268,14 +282,16 @@ accounts 1 ──< api_keys                  (merchant_id)
 
   | Source | HTTP | `code` |
   | --- | --- | --- |
-  | Bad body / header / path | 422 | `validation_error` |
+  | No `Authorization: Bearer` | 401 + `WWW-Authenticate: Bearer` | `unauthenticated` |
+  | Unknown, malformed or revoked key | 401 + `WWW-Authenticate: Bearer error="invalid_token"` | `unauthenticated` |
+  | Bad body / header / path (incl. a `merchant_id` in the body) | 422 | `validation_error` |
   | Unknown payment, or another merchant's | 404 | `not_found` |
   | State machine says no | 409 | `invalid_transition` |
   | Refund > what's left | 422 | `refund_exceeds_available` |
   | Authorize: unknown customer, or an account of the wrong type | 422 | `invalid_account` |
   | Same key, different request | 422 | `idempotency_key_reused` |
   | Same key still running after the wait | 409 | `idempotency_key_in_progress` |
-  | `23503` (e.g. unknown `merchant_id` on the key row) | 422 | `invalid_reference` |
+  | `23503` (a foreign key to a missing row) | 422 | `invalid_reference` |
   | `23505` | 409 | `duplicate` |
   | `23514` from a CHECK (a lost race the service should have caught) | 409 | `constraint_violation` |
   | `23514` from the ledger sum-to-zero trigger | 500 | `ledger_invariant_violated` |
@@ -290,14 +306,19 @@ accounts 1 ──< api_keys                  (merchant_id)
   logged.
 - **Endpoints:**
   - `GET /health`: `200`, or `503` if the database is unreachable.
-  - `POST /v1/accounts`, `GET /v1/accounts/{id}/balance` (Week 1).
+  - `POST /v1/accounts`: create a *customer* (`owner_type` may only be
+    `customer`; merchants come from the admin CLI with their key).
+  - `GET /v1/accounts/{id}/balance`: only the caller's own merchant account;
+    anything else, customers included, is `404` (a customer's balance
+    includes payments to other merchants).
   - `POST /v1/payments`: authorize, `201`.
   - `POST /v1/payments/{id}/capture`, `/refund`, `/void`: `200`.
-  - `GET /v1/payments/{id}?merchant_id=...`: the payment and its ledger
+  - `GET /v1/payments/{id}`: the payment and its ledger
     entries. Runs under REPEATABLE READ, so the payment and its entries come
     from one snapshot.
-  - All four `POST /v1/payments...` endpoints require `Idempotency-Key` and
-    take `merchant_id` in the body (until Week 3 auth).
+  - All four `POST /v1/payments...` endpoints require `Idempotency-Key`.
+  - Every endpoint except `/health` requires a merchant API key. A test walks
+    the OpenAPI schema and checks each one refuses a request without one.
 
 ## 8. Payment state machine
 
@@ -438,11 +459,9 @@ transaction:
 
 ## 12. Open questions and future work
 
-- **Week 3:** JWT auth (merchant from the token, not the body), rate limiting
-  with Redis, Hypothesis property tests ("for any sequence of operations,
-  every payment's entries sum to 0 and `refunded_paise` matches the ledger").
+- **Week 3 (remaining):** rate limiting with Redis, a timeout on the payment
+  row lock.
 - **Week 4:** deployment, k6 load tests, Prometheus/Grafana.
 - Retention job for old idempotency keys.
-- Lock timeout for the payment row lock.
 - Partial capture, fees, holds (ADR 0003, "When to revisit").
 - If balance reads get slow: snapshots (see §6).

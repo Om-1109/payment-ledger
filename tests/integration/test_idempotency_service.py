@@ -29,7 +29,7 @@ from ledger.services.idempotency import (
     request_hash,
     run_idempotent,
 )
-from tests.integration.conftest import create_account
+from tests.integration.conftest import insert_account
 
 HASH_A = request_hash("POST", "/v1/payments", {"amount_paise": 100})
 HASH_B = request_hash("POST", "/v1/payments", {"amount_paise": 200})
@@ -60,8 +60,8 @@ def factory(engine: Engine) -> sessionmaker[Session]:
 
 
 @pytest.fixture
-def merchant(client: TestClient) -> uuid.UUID:
-    return create_account(client, "merchant")
+def merchant(engine: Engine) -> uuid.UUID:
+    return insert_account(engine, "merchant")
 
 
 @pytest.fixture
@@ -162,9 +162,9 @@ def test_different_request_same_key_is_422(
 
 
 def test_keys_are_per_merchant(
-    factory: sessionmaker[Session], client: TestClient, merchant: uuid.UUID, key: str
+    factory: sessionmaker[Session], engine: Engine, merchant: uuid.UUID, key: str
 ) -> None:
-    other = create_account(client, "merchant")
+    other = insert_account(engine, "merchant")
     op = Counter()
     call(factory, merchant, key, op)
     assert call(factory, other, key, op).replayed is False
@@ -189,7 +189,7 @@ def test_domain_error_is_stored_and_its_writes_undone(
 ) -> None:
     """A deterministic failure is an answer: store it, replay it. Any rows the
     operation wrote before failing are rolled back to the savepoint."""
-    customer = create_account(client)
+    customer = insert_account(engine)
     calls = 0
 
     def authorize_then_fail(session: Session) -> StoredResponse:

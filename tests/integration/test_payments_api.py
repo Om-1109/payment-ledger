@@ -13,20 +13,21 @@ from httpx2 import Response
 from sqlalchemy import Engine, func, select, text
 
 from ledger.models import AuditLog, LedgerEntry, Payment
-from tests.integration.conftest import create_account
+from tests.integration.conftest import Merchant, create_customer, create_merchant
 
 AMOUNT = 50_000
 
 
 @dataclass(frozen=True)
 class Parties:
-    merchant: uuid.UUID
+    merchant: Merchant  # the caller: its API key goes on every request
     customer: uuid.UUID
 
 
 @pytest.fixture
-def parties(client: TestClient) -> Parties:
-    return Parties(create_account(client, "merchant"), create_account(client, "customer"))
+def parties(client: TestClient, engine: Engine) -> Parties:
+    merchant = create_merchant(engine)
+    return Parties(merchant, create_customer(client, merchant))
 
 
 def new_key() -> str:
@@ -38,12 +39,8 @@ def authorize(
 ) -> Response:
     return client.post(
         "/v1/payments",
-        json={
-            "merchant_id": str(p.merchant),
-            "customer_id": str(p.customer),
-            "amount_paise": amount,
-        },
-        headers={"Idempotency-Key": key or new_key()},
+        json={"customer_id": str(p.customer), "amount_paise": amount},
+        headers={**p.merchant.headers, "Idempotency-Key": key or new_key()},
     )
 
 
@@ -57,19 +54,19 @@ def action(
     client: TestClient,
     pid: str,
     name: str,
-    merchant: uuid.UUID,
+    merchant: Merchant,
     key: str | None = None,
     **extra: Any,
 ) -> Response:
     return client.post(
         f"/v1/payments/{pid}/{name}",
-        json={"merchant_id": str(merchant), **extra},
-        headers={"Idempotency-Key": key or new_key()},
+        json=extra,
+        headers={**merchant.headers, "Idempotency-Key": key or new_key()},
     )
 
 
-def get(client: TestClient, pid: str, merchant: uuid.UUID) -> Response:
-    return client.get(f"/v1/payments/{pid}", params={"merchant_id": str(merchant)})
+def get(client: TestClient, pid: str, merchant: Merchant) -> Response:
+    return client.get(f"/v1/payments/{pid}", headers=merchant.headers)
 
 
 def error_code(resp: Response) -> str:
@@ -99,7 +96,7 @@ class TestAuthorize:
         assert body["status"] == "authorized"
         assert body["amount_paise"] == AMOUNT
         assert body["refunded_paise"] == 0
-        assert body["merchant_id"] == str(parties.merchant)
+        assert body["merchant_id"] == str(parties.merchant.id)  # from the key
         assert body["customer_id"] == str(parties.customer)
         assert set(body) == {
             "id", "merchant_id", "customer_id", "amount_paise", "refunded_paise",
@@ -136,9 +133,9 @@ class TestAuthorize:
         assert error_code(resp) == "idempotency_key_reused"
 
     def test_same_key_two_merchants_are_independent(
-        self, client: TestClient, parties: Parties
+        self, client: TestClient, engine: Engine, parties: Parties
     ) -> None:
-        other = Parties(create_account(client, "merchant"), parties.customer)
+        other = Parties(create_merchant(engine), parties.customer)
         key = new_key()
         a = authorize(client, parties, key=key)
         b = authorize(client, other, key=key)
@@ -162,24 +159,51 @@ class TestAuthorize:
         "payload",
         [
             {"customer_id": "x", "amount_paise": 1},
-            {"merchant_id": str(uuid.uuid4()), "amount_paise": 1},
-            {"merchant_id": "not-a-uuid", "customer_id": str(uuid.uuid4()), "amount_paise": 1},
+            {"amount_paise": 1},  # customer_id missing
         ],
     )
-    def test_rejects_bad_payloads(self, client: TestClient, payload: dict[str, Any]) -> None:
-        resp = client.post("/v1/payments", json=payload, headers={"Idempotency-Key": new_key()})
+    def test_rejects_bad_payloads(
+        self, client: TestClient, parties: Parties, payload: dict[str, Any]
+    ) -> None:
+        resp = client.post(
+            "/v1/payments",
+            json=payload,
+            headers={**parties.merchant.headers, "Idempotency-Key": new_key()},
+        )
         assert resp.status_code == 422
+
+    @pytest.mark.parametrize("named", ["self", "other", "garbage"])
+    def test_merchant_id_in_the_body_is_rejected(
+        self, client: TestClient, engine: Engine, parties: Parties, named: str
+    ) -> None:
+        """The merchant is whoever owns the key. Naming one in the body, even
+        yourself, is a 422 (extra="forbid"), so nobody can try to act as another."""
+        merchant_id = {
+            "self": str(parties.merchant.id),
+            "other": str(create_merchant(engine).id),
+            "garbage": "not-a-uuid",
+        }[named]
+        resp = client.post(
+            "/v1/payments",
+            json={
+                "merchant_id": merchant_id,
+                "customer_id": str(parties.customer),
+                "amount_paise": 1,
+            },
+            headers={**parties.merchant.headers, "Idempotency-Key": new_key()},
+        )
+        assert resp.status_code == 422
+        assert error_code(resp) == "validation_error"
 
     def test_rejects_unknown_fields(self, client: TestClient, parties: Parties) -> None:
         resp = client.post(
             "/v1/payments",
             json={
-                "merchant_id": str(parties.merchant),
                 "customer_id": str(parties.customer),
                 "amount_paise": 1,
                 "status": "captured",
             },
-            headers={"Idempotency-Key": new_key()},
+            headers={**parties.merchant.headers, "Idempotency-Key": new_key()},
         )
         assert resp.status_code == 422
 
@@ -191,12 +215,8 @@ class TestAuthorize:
     ) -> None:
         resp = client.post(
             "/v1/payments",
-            json={
-                "merchant_id": str(parties.merchant),
-                "customer_id": str(parties.customer),
-                "amount_paise": 1,
-            },
-            headers=headers,
+            json={"customer_id": str(parties.customer), "amount_paise": 1},
+            headers={**parties.merchant.headers, **headers},
         )
         assert resp.status_code == 422
         assert error_code(resp) == "validation_error"
@@ -214,19 +234,13 @@ class TestAuthorize:
         assert retry.headers["Idempotent-Replayed"] == "true"
         assert retry.content == first.content
 
-    def test_customer_account_cannot_act_as_merchant(
+    def test_a_merchant_account_cannot_be_the_customer(
         self, client: TestClient, parties: Parties
     ) -> None:
-        swapped = Parties(parties.customer, parties.merchant)
-        resp = authorize(client, swapped)
+        """Paying yourself: customer_id names the caller's own merchant account."""
+        resp = authorize(client, Parties(parties.merchant, parties.merchant.id))
         assert resp.status_code == 422
         assert error_code(resp) == "invalid_account"
-
-    def test_unknown_merchant_is_422(self, client: TestClient, parties: Parties) -> None:
-        # The key row's FK to accounts fails first; mapped from SQLSTATE 23503.
-        resp = authorize(client, Parties(uuid.uuid4(), parties.customer))
-        assert resp.status_code == 422
-        assert error_code(resp) == "invalid_reference"
 
 
 # ============================================================== capture / void
@@ -323,7 +337,10 @@ class TestRefund:
         r2 = action(client, captured, "refund", parties.merchant)  # no amount = the rest
         assert (r2.json()["status"], r2.json()["refunded_paise"]) == ("refunded", AMOUNT)
 
-        bal = client.get(f"/v1/accounts/{parties.customer}/balance").json()
+        # Fully refunded: the merchant is back to 0. (Customer balances aren't
+        # readable through the API: D2.)
+        m = parties.merchant
+        bal = client.get(f"/v1/accounts/{m.id}/balance", headers=m.headers).json()
         assert bal["balance_paise"] == 0
 
     def test_explicit_null_amount_means_the_rest(
@@ -390,7 +407,7 @@ class TestGet:
         body = resp.json()
         assert (body["status"], body["refunded_paise"]) == ("partially_refunded", 5_000)
         legs = sorted((e["kind"], e["account_id"], e["amount_paise"]) for e in body["entries"])
-        m, c = str(parties.merchant), str(parties.customer)
+        m, c = str(parties.merchant.id), str(parties.customer)
         assert legs == sorted(
             [
                 ("capture", c, -AMOUNT),
@@ -405,18 +422,28 @@ class TestGet:
         pid = authorized_id(client, parties)
         assert get(client, pid, parties.merchant).json()["entries"] == []
 
-    def test_requires_merchant_id(self, client: TestClient, parties: Parties) -> None:
+    def test_merchant_id_in_the_query_is_ignored(
+        self, client: TestClient, engine: Engine, parties: Parties
+    ) -> None:
+        """Another merchant's key + ?merchant_id=<the owner> still gets 404:
+        only the key decides who is asking."""
         pid = authorized_id(client, parties)
-        assert client.get(f"/v1/payments/{pid}").status_code == 422
+        other = create_merchant(engine)
+        resp = client.get(
+            f"/v1/payments/{pid}",
+            params={"merchant_id": str(parties.merchant.id)},
+            headers=other.headers,
+        )
+        assert resp.status_code == 404
 
 
 class TestNotFound:
     @pytest.mark.parametrize("op", ["capture", "void", "refund", "get"])
     def test_other_merchants_payment_is_404(
-        self, client: TestClient, parties: Parties, op: str
+        self, client: TestClient, engine: Engine, parties: Parties, op: str
     ) -> None:
         pid = authorized_id(client, parties)
-        other = create_account(client, "merchant")
+        other = create_merchant(engine)
         resp = get(client, pid, other) if op == "get" else action(client, pid, op, other)
         assert resp.status_code == 404
         assert resp.json() == {"error": {"code": "not_found", "message": "payment not found"}}
@@ -455,7 +482,7 @@ def test_every_write_audits_once_and_replays_audit_nothing(
             .where(AuditLog.payment_id == uuid.UUID(pid))
             .order_by(AuditLog.at, AuditLog.id)
         ).all()
-    actor = f"merchant:{parties.merchant}"
+    actor = parties.merchant.actor  # api_key:<key_id>: which key did it
     assert [tuple(r) for r in rows] == [
         (None, "authorized", actor),
         ("authorized", "captured", actor),

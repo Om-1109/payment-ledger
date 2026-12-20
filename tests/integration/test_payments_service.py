@@ -9,7 +9,6 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
 import pytest
-from fastapi.testclient import TestClient
 from sqlalchemy import Engine, func, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
@@ -20,7 +19,7 @@ from ledger.services import payments as svc
 from ledger.services.balance import to_paise
 from ledger.services.errors import DomainError, NotFound
 from ledger.services.state_machine import InvalidTransition, PaymentStatus
-from tests.integration.conftest import create_account
+from tests.integration.conftest import insert_account
 
 S = PaymentStatus
 AMOUNT = 50_000  # Rs 500.00
@@ -48,8 +47,8 @@ def session(factory: sessionmaker[Session]) -> Iterator[Session]:
 
 
 @pytest.fixture
-def parties(client: TestClient) -> Parties:
-    return Parties(create_account(client, "merchant"), create_account(client, "customer"))
+def parties(engine: Engine) -> Parties:
+    return Parties(insert_account(engine, "merchant"), insert_account(engine, "customer"))
 
 
 # ------------------------------------------------------------- helpers
@@ -336,10 +335,10 @@ def test_authorize_checks_accounts(
 
 @pytest.mark.parametrize("op", ["capture", "void", "refund", "get"])
 def test_other_merchants_payment_is_not_found(
-    session: Session, client: TestClient, parties: Parties, op: str
+    session: Session, engine: Engine, parties: Parties, op: str
 ) -> None:
     pid = authorize(session, parties)
-    other = Parties(create_account(client, "merchant"), parties.customer)
+    other = Parties(insert_account(engine, "merchant"), parties.customer)
 
     ops: dict[str, Callable[[], object]] = {
         "capture": lambda: capture(session, other, pid),

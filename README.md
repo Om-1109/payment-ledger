@@ -1,9 +1,9 @@
 # payment-ledger
 
-> 🚧 **Work in progress (end of Week 2).** Payments, the state machine,
-> idempotency keys and row locking are built and tested against real
-> concurrency. Authentication is **not** built yet (Week 3): `merchant_id` is
-> sent in the request. See [docs/design.md](docs/design.md) §12 for what's next.
+> 🚧 **Work in progress (Week 3).** Payments, the state machine, idempotency
+> keys and row locking are built and tested against real concurrency.
+> Merchants authenticate with API keys (`Authorization: Bearer sk_...`).
+> Rate limiting is next. See [docs/design.md](docs/design.md) §12.
 
 A REST API for merchants to authorise, capture, refund and void card-style
 payments, designed so it can never double-charge a customer or lose money,
@@ -25,27 +25,37 @@ make migrate   # create the tables and ledger triggers
 make run       # API on http://localhost:8000 (interactive docs at /docs)
 ```
 
+Create a merchant and its API key (admin CLI; the key is shown **once**):
+
+```bash
+uv run python -m ledger.cli create-merchant
+# merchant_id: 3f2b...
+# key_id:      9c1d...
+# api_key:     sk_...      <- store it now; only its sha256 is kept
+uv run python -m ledger.cli create-key --merchant-id <merchant_id>   # another key (rotation)
+uv run python -m ledger.cli revoke-key --key-id <key_id>             # takes effect immediately
+```
+
 Try it:
 
 ```bash
 curl -s localhost:8000/health
 id() { python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])'; }  # read "id" from JSON
 
-M=$(curl -s -X POST localhost:8000/v1/accounts -H 'content-type: application/json' -d '{"owner_type":"merchant"}' | id)
-C=$(curl -s -X POST localhost:8000/v1/accounts -H 'content-type: application/json' -d '{"owner_type":"customer"}' | id)
+M=<merchant_id>; KEY=<api_key>      # from create-merchant above
+AUTH="Authorization: Bearer $KEY"
+C=$(curl -s -X POST localhost:8000/v1/accounts -H "$AUTH" -H 'content-type: application/json' -d '{}' | id)
 
 # Authorize Rs 500.00. Run it twice: same key -> same payment, header Idempotent-Replayed: true
-P=$(curl -s -X POST localhost:8000/v1/payments -H 'content-type: application/json' \
-  -H 'Idempotency-Key: order-1' \
-  -d "{\"merchant_id\":\"$M\",\"customer_id\":\"$C\",\"amount_paise\":50000}" | id)
+P=$(curl -s -X POST localhost:8000/v1/payments -H "$AUTH" -H 'content-type: application/json' \
+  -H 'Idempotency-Key: order-1' -d "{\"customer_id\":\"$C\",\"amount_paise\":50000}" | id)
 
-curl -s -X POST localhost:8000/v1/payments/$P/capture -H 'content-type: application/json' \
-  -H 'Idempotency-Key: order-1-capture' -d "{\"merchant_id\":\"$M\"}"
-curl -s -X POST localhost:8000/v1/payments/$P/refund -H 'content-type: application/json' \
-  -H 'Idempotency-Key: order-1-refund-1' -d "{\"merchant_id\":\"$M\",\"amount_paise\":20000}"
+curl -s -X POST localhost:8000/v1/payments/$P/capture -H "$AUTH" -H 'Idempotency-Key: order-1-capture'
+curl -s -X POST localhost:8000/v1/payments/$P/refund -H "$AUTH" -H 'content-type: application/json' \
+  -H 'Idempotency-Key: order-1-refund-1' -d '{"amount_paise":20000}'
 
-curl -s "localhost:8000/v1/payments/$P?merchant_id=$M" | python3 -m json.tool  # payment + entries
-curl -s localhost:8000/v1/accounts/$C/balance   # -30000: paid Rs 500, got Rs 200 back
+curl -s localhost:8000/v1/payments/$P -H "$AUTH" | python3 -m json.tool  # payment + entries
+curl -s localhost:8000/v1/accounts/$M/balance -H "$AUTH"  # 30000: got Rs 500, refunded Rs 200
 ```
 
 ## Run the tests
@@ -63,14 +73,18 @@ Run `make` with no arguments to list every target.
 | Method | Path | What it does |
 | --- | --- | --- |
 | `GET` | `/health` | `200` if the database is reachable, else `503` |
-| `POST` | `/v1/accounts` | Create a merchant or customer account (INR only) |
-| `GET` | `/v1/accounts/{id}/balance` | Balance in paise, computed from ledger entries |
+| `POST` | `/v1/accounts` | Create a customer account (INR only) |
+| `GET` | `/v1/accounts/{id}/balance` | Your own merchant balance in paise, computed from ledger entries |
 | `POST` | `/v1/payments` | Authorize a payment (`201`); no money moves yet |
 | `POST` | `/v1/payments/{id}/capture` | Capture the full amount: customer → merchant |
 | `POST` | `/v1/payments/{id}/refund` | Refund `amount_paise`, or everything left if omitted |
 | `POST` | `/v1/payments/{id}/void` | Cancel an authorization before capture |
-| `GET` | `/v1/payments/{id}?merchant_id=…` | The payment and its ledger entries |
+| `GET` | `/v1/payments/{id}` | The payment and its ledger entries |
 
+- Every `/v1` endpoint requires **`Authorization: Bearer <api key>`**. The
+  merchant is whoever owns the key; sending `merchant_id` in a body is `422`.
+  A missing or wrong key is `401` with `WWW-Authenticate: Bearer`. Another
+  merchant's payment is `404`. Customer balances can't be read through the API.
 - Every `POST /v1/payments…` requires an **`Idempotency-Key`** header. Retrying
   with the same key returns the stored response (`Idempotent-Replayed: true`)
   and does nothing again; the same key with a different body is `422`.

@@ -24,6 +24,7 @@ import pytest
 from sqlalchemy import Engine, func, select
 
 from ledger.models import AuditLog, IdempotencyKey, LedgerEntry, Payment
+from tests.integration.conftest import create_customer, create_merchant
 from tests.integration.live_server import TIMEOUT_S, serve, storm
 
 N = 100
@@ -46,12 +47,6 @@ def http(base_url: str) -> Iterator[httpx2.Client]:
 # ------------------------------------------------------------- setup helpers
 
 
-def account(http: httpx2.Client, owner_type: str) -> str:
-    resp = http.post("/v1/accounts", json={"owner_type": owner_type})
-    assert resp.status_code == 201, resp.text
-    return str(resp.json()["id"])
-
-
 def key() -> str:
     return f"key-{uuid.uuid4()}"
 
@@ -60,19 +55,24 @@ def key() -> str:
 class Parties:
     merchant: str
     customer: str
+    auth: dict[str, str]  # the merchant's Authorization header
 
 
 @pytest.fixture
-def parties(http: httpx2.Client) -> Parties:
-    return Parties(account(http, "merchant"), account(http, "customer"))
+def parties(http: httpx2.Client, engine: Engine) -> Parties:
+    merchant = create_merchant(engine)
+    customer = create_customer(http, merchant)
+    return Parties(str(merchant.id), str(customer), merchant.headers)
 
 
 def authorize_body(p: Parties, amount: int = AMOUNT) -> dict[str, Any]:
-    return {"merchant_id": p.merchant, "customer_id": p.customer, "amount_paise": amount}
+    return {"customer_id": p.customer, "amount_paise": amount}
 
 
 def authorized(http: httpx2.Client, p: Parties) -> str:
-    resp = http.post("/v1/payments", json=authorize_body(p), headers={"Idempotency-Key": key()})
+    resp = http.post(
+        "/v1/payments", json=authorize_body(p), headers={**p.auth, "Idempotency-Key": key()}
+    )
     assert resp.status_code == 201, resp.text
     return str(resp.json()["id"])
 
@@ -80,18 +80,17 @@ def authorized(http: httpx2.Client, p: Parties) -> str:
 def captured(http: httpx2.Client, p: Parties) -> str:
     pid = authorized(http, p)
     resp = http.post(
-        f"/v1/payments/{pid}/capture",
-        json={"merchant_id": p.merchant},
-        headers={"Idempotency-Key": key()},
+        f"/v1/payments/{pid}/capture", json={}, headers={**p.auth, "Idempotency-Key": key()}
     )
     assert resp.status_code == 200, resp.text
     return pid
 
 
 def post(
-    path: str, body: dict[str, Any], idem_key: str
+    p: Parties, path: str, body: dict[str, Any], idem_key: str
 ) -> Callable[[httpx2.Client], httpx2.Response]:
-    return lambda c: c.post(path, json=body, headers={"Idempotency-Key": idem_key})
+    headers = {**p.auth, "Idempotency-Key": idem_key}
+    return lambda c: c.post(path, json=body, headers=headers)
 
 
 # ------------------------------------------------------------- DB checks
@@ -129,7 +128,9 @@ def test_100_parallel_authorizes_same_key_create_exactly_one_payment(
     base_url: str, engine: Engine, parties: Parties
 ) -> None:
     idem_key = key()
-    replies = storm(base_url, [post("/v1/payments", authorize_body(parties), idem_key)] * N)
+    replies = storm(
+        base_url, [post(parties, "/v1/payments", authorize_body(parties), idem_key)] * N
+    )
 
     # 100 identical responses: same status, same bytes.
     assert Counter(r.status for r in replies) == {201: N}
@@ -154,7 +155,7 @@ def test_100_parallel_captures_same_key_post_exactly_one_set_of_entries(
     pid = authorized(http, parties)
     idem_key = key()
     path = f"/v1/payments/{pid}/capture"
-    replies = storm(base_url, [post(path, {"merchant_id": parties.merchant}, idem_key)] * N)
+    replies = storm(base_url, [post(parties, path, {}, idem_key)] * N)
 
     assert Counter(r.status for r in replies) == {200: N}
     assert len({r.content for r in replies}) == 1
@@ -173,9 +174,7 @@ def test_100_parallel_captures_different_keys_exactly_one_succeeds(
     the payment row lock (SELECT ... FOR UPDATE) + state machine must."""
     pid = authorized(http, parties)
     path = f"/v1/payments/{pid}/capture"
-    replies = storm(
-        base_url, [post(path, {"merchant_id": parties.merchant}, key()) for _ in range(N)]
-    )
+    replies = storm(base_url, [post(parties, path, {}, key()) for _ in range(N)])
 
     assert Counter(r.status for r in replies) == {200: 1, 409: N - 1}
     assert Counter(r.code for r in replies if r.status == 409) == {"invalid_transition": N - 1}
@@ -187,9 +186,10 @@ def test_parallel_capture_and_void_exactly_one_wins(
     base_url: str, http: httpx2.Client, engine: Engine, parties: Parties
 ) -> None:
     pid = authorized(http, parties)
-    body = {"merchant_id": parties.merchant}
+    body: dict[str, Any] = {}
     requests = [
-        post(f"/v1/payments/{pid}/{'capture' if i % 2 else 'void'}", body, key()) for i in range(N)
+        post(parties, f"/v1/payments/{pid}/{'capture' if i % 2 else 'void'}", body, key())
+        for i in range(N)
     ]
     replies = storm(base_url, requests)
 
@@ -219,8 +219,8 @@ def test_parallel_partial_refunds_never_exceed_the_captured_amount(
 ) -> None:
     pid = captured(http, parties)
     path = f"/v1/payments/{pid}/refund"
-    body = {"merchant_id": parties.merchant, "amount_paise": each}
-    replies = storm(base_url, [post(path, body, key()) for _ in range(N)])
+    body = {"amount_paise": each}
+    replies = storm(base_url, [post(parties, path, body, key()) for _ in range(N)])
 
     ok = [r for r in replies if r.status == 200]
     assert len(ok) == expected_ok

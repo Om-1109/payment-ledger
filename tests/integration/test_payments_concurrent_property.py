@@ -54,7 +54,7 @@ from sqlalchemy import Engine, func, select
 from ledger.models import EntryKind, Payment
 from ledger.services.state_machine import PaymentStatus
 from tests.hypothesis_profiles import concurrent_ops
-from tests.integration.conftest import create_account
+from tests.integration.conftest import Merchant, create_customer, create_merchant
 from tests.integration.invariants import Entry, PaymentRow, assert_invariants, payment_problems
 from tests.integration.live_server import TIMEOUT_S, Reply, serve, storm
 from tests.integration.payments_client import PaymentsClient, new_key
@@ -163,8 +163,8 @@ def batches(draw: st.DrawFn) -> Batch:
 class World:
     """Fresh accounts, payments and keys for one batch (isolation by fresh UUIDs)."""
 
-    merchant: uuid.UUID
-    other_merchant: uuid.UUID
+    merchant: Merchant
+    other_merchant: Merchant
     customer: uuid.UUID
     targets: tuple[uuid.UUID, ...]
     keys: dict[int, str]  # slot -> Idempotency-Key
@@ -173,11 +173,11 @@ class World:
         return t % 2 == 1
 
 
-def set_up(http: httpx2.Client, batch: Batch) -> World:
+def set_up(http: httpx2.Client, engine: Engine, batch: Batch) -> World:
     """Sequential setup, before the barrier."""
-    merchant = create_account(http, "merchant")
-    other = create_account(http, "merchant")
-    customer = create_account(http, "customer")
+    merchant = create_merchant(engine)
+    other = create_merchant(engine)
+    customer = create_customer(http, merchant)
     me = PaymentsClient(http, merchant)
     targets: list[uuid.UUID] = []
     for t in range(batch.targets):
@@ -353,8 +353,8 @@ def test_concurrent_batches_keep_the_ledger_correct(
     def run(batch: Batch) -> None:
         SIZES[len(batch.ops)] += 1
         TARGET_COUNTS[batch.targets] += 1
-        world = set_up(http, batch)
-        note(f"targets: {world.targets}; merchant {world.merchant}")
+        world = set_up(http, engine, batch)
+        note(f"targets: {world.targets}; merchant {world.merchant.id}")
         replies = storm(base_url, [functools.partial(send, world, op) for op in batch.ops])
         real = check_replies(batch, replies)
         check_db(engine, world, real)

@@ -22,7 +22,7 @@ from ledger.db.session import get_session
 from ledger.main import create_app
 from ledger.models import EntryKind, LedgerEntry
 from ledger.services.state_machine import PaymentAction, PaymentStatus, transition
-from tests.integration.conftest import create_account, insert_payment
+from tests.integration.conftest import insert_account, insert_payment
 
 SessionDep = Annotated[Session, Depends(get_session)]
 
@@ -68,8 +68,8 @@ def test_client(database_url: str) -> Iterator[TestClient]:
 def test_failed_commit_returns_clean_500_and_saves_nothing(
     test_client: TestClient, engine: Engine
 ) -> None:
-    account = create_account(test_client)
-    payment_id = insert_payment(engine, create_account(test_client, "merchant"), account)
+    account = insert_account(engine)
+    payment_id = insert_payment(engine, insert_account(engine, "merchant"), account)
 
     resp = test_client.post(f"/_test/unbalanced/{payment_id}/{account}")
 

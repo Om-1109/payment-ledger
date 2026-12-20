@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from ledger.models import LedgerEntry, Payment
 from ledger.services.state_machine import PaymentStatus
-from tests.integration.conftest import REPO_ROOT, create_account, insert_payment, post_entries
+from tests.integration.conftest import REPO_ROOT, insert_account, insert_payment, post_entries
 
 CHECK_VIOLATION = "23514"
 FK_VIOLATION = "23503"
@@ -27,8 +27,8 @@ def diag(exc: DBAPIError) -> tuple[str | None, str | None]:
 
 
 @pytest.fixture
-def accounts(client: TestClient) -> tuple[uuid.UUID, uuid.UUID]:
-    return create_account(client, "merchant"), create_account(client, "customer")
+def accounts(engine: Engine) -> tuple[uuid.UUID, uuid.UUID]:
+    return insert_account(engine, "merchant"), insert_account(engine, "customer")
 
 
 def test_valid_payment_gets_defaults(engine: Engine, accounts: tuple[uuid.UUID, uuid.UUID]) -> None:
@@ -110,7 +110,7 @@ def test_impossible_payments_are_rejected(
 
 
 def test_merchant_cannot_pay_itself(engine: Engine, client: TestClient) -> None:
-    acct = create_account(client, "merchant")
+    acct = insert_account(engine, "merchant")
     with pytest.raises(IntegrityError) as exc_info:
         insert_payment(engine, acct, acct)
     assert diag(exc_info.value) == (CHECK_VIOLATION, "ck_payments_merchant_ne_customer")

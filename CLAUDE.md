@@ -48,9 +48,14 @@ Later weeks only: Redis rate limiting, k6, Prometheus/Grafana, deploy.
   `Unprocessable`) with a stable `code`; never `HTTPException`. The HTTP mapping
   and DB SQLSTATE mapping live in `api/errors.py`. One shape:
   `{"error": {"code", "message"}}`.
-- **One transaction per request**, committed inside the handler/service via
+- **One write transaction per request**, committed inside the handler/service via
   `with session.begin():` *before* the response is built. Never commit in a
   dependency's teardown: a 2xx must never be sent for something that failed to commit.
+  The only other transaction is the auth lookup (`api/auth.py`): read-only, and
+  committed before the write transaction starts.
+- **Auth:** every `/v1` router has `dependencies=[REQUIRE_MERCHANT]`; handlers that
+  need the caller take `MerchantDep`. The merchant comes from the API key, never
+  from the request. Audit `actor` = `merchant.actor` (`api_key:<key_id>`).
 - **No secrets in the repo**: config comes from env / `.env` (gitignored);
   keep `.env.example` up to date when adding settings.
 - Type hints everywhere; `ruff` and `mypy --strict` must pass (incl. `tests/`, `alembic/`).
