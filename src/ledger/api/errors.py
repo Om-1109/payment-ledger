@@ -28,6 +28,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import DBAPIError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from ledger.metrics import record_error_code
 from ledger.services.errors import (
     Conflict,
     DomainError,
@@ -143,8 +144,10 @@ _HTTP_CODES = {404: "not_found", 405: "method_not_allowed", 422: "validation_err
 
 def install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(DomainError)
-    async def on_domain_error(_: Request, exc: DomainError) -> JSONResponse:
-        return error_response(domain_error_spec(exc))
+    async def on_domain_error(request: Request, exc: DomainError) -> JSONResponse:
+        spec = domain_error_spec(exc)
+        record_error_code(request, spec.code)
+        return error_response(spec)
 
     @app.exception_handler(DBAPIError)
     async def on_db_error(request: Request, exc: DBAPIError) -> JSONResponse:
@@ -163,21 +166,25 @@ def install_error_handlers(app: FastAPI) -> None:
             spec.code,
             exc_info=spec.status_code >= 500,
         )
+        record_error_code(request, spec.code)
         return error_response(spec)
 
     @app.exception_handler(RequestValidationError)
-    async def on_validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
+    async def on_validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
         spec = ErrorSpec(422, "validation_error", "request is invalid")
+        record_error_code(request, spec.code)
         # Keep loc/msg/type; drop "input"/"ctx", which may echo request data back.
         details = [{k: e[k] for k in ("loc", "msg", "type") if k in e} for e in exc.errors()]
         return error_response(spec, jsonable_encoder(details))
 
     @app.exception_handler(StarletteHTTPException)
-    async def on_http_error(_: Request, exc: StarletteHTTPException) -> JSONResponse:
+    async def on_http_error(request: Request, exc: StarletteHTTPException) -> JSONResponse:
         code = _HTTP_CODES.get(exc.status_code, "http_error")
+        record_error_code(request, code)
         return error_response(ErrorSpec(exc.status_code, code, str(exc.detail)))
 
     @app.exception_handler(Exception)
     async def on_unexpected(request: Request, exc: Exception) -> JSONResponse:
         logger.error("unhandled error on %s %s", request.method, request.url.path, exc_info=exc)
+        record_error_code(request, INTERNAL.code)
         return error_response(INTERNAL)

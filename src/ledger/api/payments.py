@@ -42,6 +42,7 @@ from ledger.api.schemas import (
 )
 from ledger.config import Settings
 from ledger.db.session import get_session
+from ledger.metrics import record_error_code
 from ledger.models import Payment
 from ledger.models.idempotency_key import MAX_KEY_LENGTH
 from ledger.services import payments as svc
@@ -82,7 +83,11 @@ def get_settings(request: Request) -> Settings:
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 
 
-def _canonical_response(result: IdempotentResult) -> Response:
+def _canonical_response(request: Request, result: IdempotentResult) -> Response:
+    if result.response.status_code >= 400:
+        # A stored error (first time or replayed) bypasses the error handlers,
+        # so tell the metrics its code here.
+        record_error_code(request, result.response.body["error"]["code"])
     content = json.dumps(result.response.body, sort_keys=True, separators=(",", ":"))
     return Response(
         content=content,
@@ -123,7 +128,7 @@ def _run(
             operation=lambda: StoredResponse(success_status, _payment_body(operation())),
             render_error=_render_error,
         )
-    return _canonical_response(result)
+    return _canonical_response(request, result)
 
 
 @router.post(

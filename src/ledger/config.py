@@ -2,7 +2,7 @@
 
 from functools import lru_cache
 
-from pydantic import Field
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -36,6 +36,17 @@ class Settings(BaseSettings):
     rate_limit_burst: int = Field(default=20, ge=1, le=100_000)
     # Tokens added per second = the sustained request rate allowed.
     rate_limit_refill_per_s: int = Field(default=10, ge=1, le=100_000)
+
+    # Metrics (Week 4, ADR 0006). Unset or empty: GET /metrics is open (local
+    # dev). Set (the public deploy): it needs "Authorization: Bearer <token>".
+    metrics_token: SecretStr | None = Field(default=None, min_length=16)
+
+    @field_validator("metrics_token", mode="before")
+    @classmethod
+    def _empty_token_means_unset(cls, value: object) -> object:
+        # "METRICS_TOKEN=" in a .env must mean "no token", never "the empty
+        # string is the token".
+        return None if value == "" else value
 
 
 @lru_cache

@@ -11,16 +11,20 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from ledger.api import accounts, health, payments
+from ledger.api import accounts, health, metrics, payments
 from ledger.api.errors import install_error_handlers
 from ledger.api.ratelimit import RateLimiter
 from ledger.config import Settings, get_settings
 from ledger.db.session import make_engine, make_session_factory
+from ledger.metrics import Metrics, MetricsMiddleware
 from ledger.ratelimit import TokenBucket, make_redis
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
+    # Built here, not in the lifespan: the middleware needs it when the app
+    # is assembled. Only the pool (created in the lifespan) is attached later.
+    app_metrics = Metrics()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -30,6 +34,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             max_overflow=settings.db_max_overflow,
         )
         app.state.session_factory = make_session_factory(engine)
+        app_metrics.pool.engine = engine
+        app_metrics.pool.max_connections = settings.db_pool_size + settings.db_max_overflow
         app.state.settings = settings
         # The client connects lazily, so startup never waits on (or fails
         # because of) Redis: a Redis outage only means "fail open" (ADR 0005).
@@ -40,7 +46,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     redis_client,
                     capacity=settings.rate_limit_burst,
                     refill_per_s=settings.rate_limit_refill_per_s,
-                )
+                ),
+                fail_open_counter=app_metrics.rate_limit_fail_open,
             )
             if redis_client is not None
             else None
@@ -53,8 +60,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             engine.dispose()  # close pooled connections on shutdown
 
     app = FastAPI(title="payment-ledger", version="0.1.0", lifespan=lifespan)
+    app.state.metrics = app_metrics
+    app.add_middleware(MetricsMiddleware, metrics=app_metrics)
     install_error_handlers(app)
     app.include_router(health.router)
+    app.include_router(metrics.router)
     app.include_router(accounts.router)
     app.include_router(payments.router)
     return app

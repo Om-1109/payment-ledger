@@ -313,6 +313,10 @@ accounts 1 ──< api_keys                  (merchant_id)
   logged.
 - **Endpoints:**
   - `GET /health`: `200`, or `503` if the database is unreachable.
+  - `GET /metrics`: Prometheus text format (ADR 0006). No merchant key and
+    no rate limit; needs `Authorization: Bearer <METRICS_TOKEN>` when that
+    setting is set. Request count and latency by route template and status,
+    error responses by `code`, fail-open count, DB pool usage.
   - `POST /v1/accounts`: create a *customer* (`owner_type` may only be
     `customer`; merchants come from the admin CLI with their key).
   - `GET /v1/accounts/{id}/balance`: only the caller's own merchant account;
@@ -324,7 +328,7 @@ accounts 1 ──< api_keys                  (merchant_id)
     entries. Runs under REPEATABLE READ, so the payment and its entries come
     from one snapshot.
   - All four `POST /v1/payments...` endpoints require `Idempotency-Key`.
-  - Every endpoint except `/health` requires a merchant API key and is rate
+  - Every endpoint except `/health` and `/metrics` requires a merchant API key and is rate
     limited. Two tests walk the OpenAPI schema: each route must refuse a
     request without a key (401), and must answer 429 when the bucket is
     empty.

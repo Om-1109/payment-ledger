@@ -31,6 +31,7 @@ from collections.abc import Callable
 
 import redis
 from fastapi import Depends, Request
+from prometheus_client import Counter
 
 from ledger.api.auth import MerchantDep
 from ledger.ratelimit import TokenBucket
@@ -72,15 +73,24 @@ class WarningThrottle:
 
 
 class RateLimiter:
-    def __init__(self, bucket: TokenBucket, throttle: WarningThrottle | None = None) -> None:
+    def __init__(
+        self,
+        bucket: TokenBucket,
+        throttle: WarningThrottle | None = None,
+        fail_open_counter: Counter | None = None,
+    ) -> None:
         self.bucket = bucket
         self.throttle = throttle or WarningThrottle()
+        # Counts every fail-open, unlike the throttled log (Week 4, ADR 0006).
+        self.fail_open_counter = fail_open_counter
 
     def check(self, merchant_key: str) -> None:
         """Raise ``RateLimited`` if the bucket is empty. Fail open on Redis errors."""
         try:
             decision = self.bucket.take(merchant_key)
         except redis.RedisError as exc:
+            if self.fail_open_counter is not None:
+                self.fail_open_counter.inc()
             self._warn_fail_open(exc)
             return
         if not decision.allowed:
