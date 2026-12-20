@@ -80,6 +80,11 @@ def serve(database_url: str, *, pool_size: int) -> Iterator[str]:
         server.should_exit = True
         thread.join(TIMEOUT_S)
         sock.close()
+        # Shutdown runs the app's lifespan exit, which disposes the engine
+        # (closes the pool's DB connections). Fail loudly if it hung, rather
+        # than leak up to pool_size connections into the next module.
+        if thread.is_alive():
+            raise RuntimeError(f"uvicorn did not stop within {TIMEOUT_S}s")
 
 
 def storm(base_url: str, requests: list[Send]) -> list[Reply]:
