@@ -37,7 +37,7 @@ from collections import defaultdict
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 
-from sqlalchemy import Engine, func, select
+from sqlalchemy import Connection, Engine, func, select
 
 from ledger.models import AuditLog, EntryKind, LedgerEntry, Payment
 from ledger.services.balance import to_paise
@@ -84,25 +84,30 @@ class Snapshot:
 # ------------------------------------------------------------------ loading
 
 
-def load_snapshot(engine: Engine, payment_ids: Collection[uuid.UUID]) -> Snapshot:
-    ids = list(payment_ids)
-    rr = engine.connect().execution_options(isolation_level="REPEATABLE READ")
-    with rr as conn, conn.begin():
-        pay_rows = conn.execute(select(Payment.__table__).where(Payment.id.in_(ids))).all()
-        entry_rows = conn.execute(
-            select(
-                LedgerEntry.payment_id,
-                LedgerEntry.account_id,
-                LedgerEntry.amount_paise,
-                LedgerEntry.kind,
-            ).where(LedgerEntry.payment_id.in_(ids))
-        ).all()
-        audit_rows = conn.execute(
-            select(AuditLog.payment_id, AuditLog.from_status, AuditLog.to_status).where(
-                AuditLog.payment_id.in_(ids)
-            )
-        ).all()
-        total = conn.scalar(select(func.coalesce(func.sum(LedgerEntry.amount_paise), 0)))
+def _repeatable_read(engine: Engine) -> Connection:
+    return engine.connect().execution_options(isolation_level="REPEATABLE READ")
+
+
+def _ledger_total(conn: Connection) -> int:
+    return to_paise(conn.scalar(select(func.coalesce(func.sum(LedgerEntry.amount_paise), 0))))
+
+
+def _load(conn: Connection, ids: list[uuid.UUID]) -> Snapshot:
+    """Read these payments, their entries and audit rows (``ledger_total`` left 0)."""
+    pay_rows = conn.execute(select(Payment.__table__).where(Payment.id.in_(ids))).all()
+    entry_rows = conn.execute(
+        select(
+            LedgerEntry.payment_id,
+            LedgerEntry.account_id,
+            LedgerEntry.amount_paise,
+            LedgerEntry.kind,
+        ).where(LedgerEntry.payment_id.in_(ids))
+    ).all()
+    audit_rows = conn.execute(
+        select(AuditLog.payment_id, AuditLog.from_status, AuditLog.to_status).where(
+            AuditLog.payment_id.in_(ids)
+        )
+    ).all()
 
     payments = {
         r.id: PaymentRow(
@@ -120,9 +125,73 @@ def load_snapshot(engine: Engine, payment_ids: Collection[uuid.UUID]) -> Snapsho
         payments=payments,
         entries=dict(entries),
         audit=dict(audit),
-        ledger_total=to_paise(total),
         missing=[i for i in ids if i not in payments],
     )
+
+
+def load_snapshot(engine: Engine, payment_ids: Collection[uuid.UUID]) -> Snapshot:
+    with _repeatable_read(engine) as conn, conn.begin():
+        snap = _load(conn, list(payment_ids))
+        snap.ledger_total = _ledger_total(conn)
+    return snap
+
+
+@dataclass(slots=True)
+class Report:
+    """Result of ``check_all``: how much was checked and what was wrong."""
+
+    payments_checked: int = 0
+    problem_count: int = 0
+    problems: list[str] = field(default_factory=list)  # the first ``keep`` of them
+
+    @property
+    def ok(self) -> bool:
+        return self.problem_count == 0
+
+
+def check_all(
+    engine: Engine,
+    *,
+    merchant_id: uuid.UUID | None = None,
+    batch_size: int = 1000,
+    keep: int = 25,
+) -> Report:
+    """Check every payment (or one merchant's) plus the global ledger sum.
+
+    One REPEATABLE READ transaction for the whole scan, so all batches and the
+    global sum come from the same snapshot: safe to run while traffic is
+    still committing. Payments are read in batches by id (keyset pagination,
+    ``WHERE id > last``), so memory stays flat however big the table is.
+
+    No separate check for entries or audit rows without a payment: both have
+    a foreign key to ``payments``, so the database already rules them out.
+    """
+    if batch_size < 1:
+        raise ValueError("batch_size must be at least 1")
+    report = Report()
+
+    def add(found: list[str]) -> None:
+        report.problem_count += len(found)
+        report.problems += found[: max(0, keep - len(report.problems))]
+
+    with _repeatable_read(engine) as conn, conn.begin():
+        last: uuid.UUID | None = None
+        while True:
+            query = select(Payment.id).order_by(Payment.id).limit(batch_size)
+            if merchant_id is not None:
+                query = query.where(Payment.merchant_id == merchant_id)
+            if last is not None:
+                query = query.where(Payment.id > last)
+            ids = list(conn.scalars(query))
+            if not ids:
+                break
+            add(problems(_load(conn, ids)))  # ledger_total is 0 here: checked once below
+            report.payments_checked += len(ids)
+            last = ids[-1]
+        total = _ledger_total(conn)
+    if total != 0:
+        add([f"all ledger entries sum to {total}, not 0"])
+    return report
 
 
 # ------------------------------------------------------------------ pure checks

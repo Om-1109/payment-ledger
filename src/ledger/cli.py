@@ -1,15 +1,20 @@
-"""Admin CLI for merchants and their API keys (ADR 0004).
+"""Admin CLI: merchants and their API keys (ADR 0004), and a ledger check.
 
     python -m ledger.cli create-merchant
     python -m ledger.cli create-key --merchant-id <uuid>
     python -m ledger.cli revoke-key --key-id <uuid>
+    python -m ledger.cli check-invariants [--merchant-id <uuid>] [--batch-size N]
 
 Reads DATABASE_URL from the environment / .env, like the app. Each command is
 one transaction. A new key is printed once, on stdout. The database only keeps
 its hash, so it can never be shown again.
 
-Exit codes: 0 ok, 1 refused (e.g. unknown merchant, already revoked),
-2 bad arguments (argparse).
+``check-invariants`` is read-only: it checks every payment (or one merchant's)
+against ``ledger.invariants`` in one REPEATABLE READ snapshot, plus the sum of
+the whole ledger, and prints the first 25 violations.
+
+Exit codes: 0 ok, 1 refused (e.g. unknown merchant, already revoked) or
+invariant violations found, 2 bad arguments (argparse).
 """
 
 import argparse
@@ -17,10 +22,12 @@ import sys
 import uuid
 from collections.abc import Sequence
 
+from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
 from ledger.config import Settings, get_settings
 from ledger.db.session import make_engine, make_session_factory
+from ledger.invariants import check_all
 from ledger.services import api_keys
 from ledger.services.errors import DomainError
 
@@ -29,7 +36,8 @@ SHOW_ONCE = "Store this API key now: it is shown only once and cannot be recover
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="python -m ledger.cli", description="Admin CLI for merchants and their API keys."
+        prog="python -m ledger.cli",
+        description="Admin CLI for merchants, their API keys and ledger checks.",
     )
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("create-merchant", help="create a merchant account and its first API key")
@@ -37,7 +45,34 @@ def _parser() -> argparse.ArgumentParser:
     create_key.add_argument("--merchant-id", type=uuid.UUID, required=True)
     revoke = commands.add_parser("revoke-key", help="revoke an API key (cannot be undone)")
     revoke.add_argument("--key-id", type=uuid.UUID, required=True)
+    check = commands.add_parser(
+        "check-invariants", help="check every payment and the ledger sum (read-only)"
+    )
+    check.add_argument("--merchant-id", type=uuid.UUID, help="only this merchant's payments")
+    check.add_argument("--batch-size", type=_positive_int, default=1000)
     return parser
+
+
+def _positive_int(value: str) -> int:
+    n = int(value)
+    if n < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return n
+
+
+def _check_invariants(engine: Engine, args: argparse.Namespace) -> int:
+    report = check_all(engine, merchant_id=args.merchant_id, batch_size=args.batch_size)
+    scope = f"merchant {args.merchant_id}" if args.merchant_id else "all merchants"
+    print(f"checked {report.payments_checked} payments ({scope}) and the ledger sum")
+    for problem in report.problems:
+        print(f"  {problem}")
+    if report.ok:
+        print("ok: no invariant violations")
+        return 0
+    shown = len(report.problems)
+    more = f" (first {shown} shown)" if shown < report.problem_count else ""
+    print(f"FAIL: {report.problem_count} invariant violation(s){more}")
+    return 1
 
 
 def _issued(key: api_keys.IssuedKey) -> list[str]:
@@ -65,6 +100,11 @@ def _run(session: Session, args: argparse.Namespace) -> list[str]:
 def main(argv: Sequence[str] | None = None, settings: Settings | None = None) -> int:
     args = _parser().parse_args(argv)
     engine = make_engine((settings or get_settings()).database_url, pool_size=1, max_overflow=0)
+    if args.command == "check-invariants":
+        try:
+            return _check_invariants(engine, args)
+        finally:
+            engine.dispose()
     try:
         with make_session_factory(engine)() as session:
             try:

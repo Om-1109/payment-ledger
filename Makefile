@@ -3,7 +3,7 @@
 # always run the underlying command directly.
 
 .DEFAULT_GOAL := help
-.PHONY: help setup up down migrate run image stack seed k6-mix k6-storm test test-unit lint fmt typecheck check
+.PHONY: help setup up down migrate run image stack seed k6-mix k6-storm check-invariants test test-unit lint fmt typecheck check
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | \
@@ -42,6 +42,9 @@ k6-mix: ## Mixed workload against `make stack` (VUS=10 DURATION=30s THINK_MS=0)
 
 k6-storm: ## One Idempotency-Key, VUS=20 concurrent requests: exactly one payment
 	$(K6) run storm.js
+
+check-invariants: ## Check every payment + the ledger sum in the running stack (read-only; ARGS="--merchant-id <uuid>")
+	docker compose exec api python -m ledger.cli check-invariants $(ARGS)
 
 test: ## Run all tests (integration tests need Docker)
 	uv run pytest
