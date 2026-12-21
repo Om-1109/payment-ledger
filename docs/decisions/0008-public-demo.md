@@ -74,7 +74,8 @@
   measured on Render): at the local benchmark's ~100 requests/s, an abuser
   during an outage could fill Neon's 1 GB in about 2.5 hours; the 0.1-CPU
   instance is slower, so hours to about a day. Failing closed for merchants
-  with their own limit is planned for v1.1.
+  with their own limit is **planned** (it was meant for v1.1, but 1.1.0 is
+  the playground release and doesn't include it).
 - **Unauthenticated requests are not limited.** The limiter needs a
   merchant, so it runs after auth; requests with no key or an unknown key
   (401, one indexed lookup each) are not counted. This predates the demo

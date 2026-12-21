@@ -15,7 +15,7 @@ ledger entries that the **database itself** forces to sum to zero; amounts are
 integer paise (never floats); balances are derived from the ledger, never
 stored; and the ledger is append-only. Built with Python 3.12, FastAPI,
 PostgreSQL 16 and SQLAlchemy 2, and tested against real Postgres via
-Testcontainers (586 tests; CI runs ruff, mypy --strict and all of them).
+Testcontainers (625 tests; CI runs ruff, mypy --strict and all of them).
 
 **Live demo:** https://ledger-api-rbvq.onrender.com (free tier, Singapore).
 The bare URL opens the [playground](https://ledger-api-rbvq.onrender.com/playground);
@@ -299,6 +299,7 @@ Deploy:
 - [ADR 0008](docs/decisions/0008-public-demo.md): a public demo key with its own strict rate limit, and the playground that uses it
 - [Benchmarks](docs/benchmarks.md): local load test and the live smoke run, with raw files
 - [Runbook](docs/runbook.md): deploy, roll back, rotate secrets, the demo merchant, when things break
+- Release notes: [1.1.0](docs/releases/v1.1.0.md) (the playground), [1.0.0](docs/releases/v1.0.0.md)
 
 ## License
 
