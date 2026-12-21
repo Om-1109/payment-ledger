@@ -17,7 +17,7 @@ class Settings(BaseSettings):
         hide_input_in_errors=True,
     )
 
-    # "production" = reachable from the internet (the Railway deploy, ADR
+    # "production" = reachable from the internet (the Render deploy, ADR
     # 0007). It turns settings that are fine on localhost into start-up
     # errors (see _production_guards), so a forgotten secret stops the deploy
     # at its health check instead of going live open.

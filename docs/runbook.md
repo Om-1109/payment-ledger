@@ -50,7 +50,15 @@ Render dashboard (`DATABASE_URL`, `METRICS_TOKEN`) and your password manager
 
 Every push to `main` deploys (`autoDeployTrigger: commit`). For each deploy,
 Render builds the image, then starts it with `render.yaml`'s
-`dockerCommand`: **`alembic upgrade head`, then uvicorn**.
+`dockerCommand: /app/bin/migrate-and-serve` (in the image, from `bin/`):
+**`alembic upgrade head`, then `exec bin/serve`** (uvicorn on `$PORT`, as PID 1).
+Locally the image's CMD is `bin/serve` alone; compose migrates in its
+one-shot `migrate` service.
+
+- Keep `dockerCommand` a single path to a script, with no quotes, `&&` or `sh -c`:
+  Render doesn't document how it splits the field, and the first deploy's
+  inline `/bin/sh -c "alembic … && exec uvicorn …"` reached sh as one quoted
+  word (exit 127). `tests/unit/test_start_scripts.py` enforces this.
 
 - A deploy goes live only when `/health` returns 2xx. If that doesn't
   happen within 15 minutes, Render cancels it and keeps the previous
@@ -109,6 +117,7 @@ Start with: `curl -s -o /dev/null -w '%{http_code} %{time_total}s\n' https://<se
 | Rate limit not applied; log line `Redis unavailable, rate limit not applied (…)` (at most one per interval, with a count of suppressed ones) | `ledger-kv` restarting / under maintenance (free plan) | It fails **open** by design (ADR 0005): requests still succeed. Check `ledger-kv` status in Render. If it lasts, the demo is unprotected: consider pausing `ledger-api`. |
 | `ledger_rate_limit_fail_open_total` keeps rising | same | same |
 | **409** `concurrency_conflict` | two requests on the same payment; the lock wait (2 s) ran out | client retries; frequent ones mean a hot payment |
+| Deploy log: `/bin/sh: 1: alembic upgrade head && …: not found`, exit **127** | `dockerCommand` was changed back to an inline shell command (Render passed it to sh as one word) | set it to `/app/bin/migrate-and-serve` in `render.yaml` and sync the Blueprint (Deploy, above) |
 | Deploy log: `SSL error: certificate verify failed` (Alembic exits) | `DATABASE_URL` has `sslrootcert=system`, or a CA file without Neon's CA | set `sslrootcert=/etc/ssl/certs/ca-certificates.crt` (First deploy, step 2) |
 | Deploy log: `does not match host name` | the host in `DATABASE_URL` isn't one Neon's certificate lists (typo, or an IP address) | copy the host from Neon's connection string again |
 | Deploy cancelled | migration failed, or `/health` never passed | deploy log: an Alembic traceback means the migration; a settings error (`requires METRICS_TOKEN`, …) means a missing variable |
