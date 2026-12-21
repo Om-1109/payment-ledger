@@ -39,11 +39,11 @@ def test_head_health_sends_the_status_and_headers_but_no_body(database_url: str)
     assert head_body == b""
 
 
-def test_head_root_redirects_to_the_docs_with_no_body(database_url: str) -> None:
+def test_head_root_redirects_to_the_playground_with_no_body(database_url: str) -> None:
     with serve(database_url, pool_size=2) as url:
         status, headers, body = raw(url, "HEAD", "/")
     assert status.endswith("307 Temporary Redirect")
-    assert headers["location"] == "/docs"
+    assert headers["location"] == "/playground"
     assert body == b""
 
 

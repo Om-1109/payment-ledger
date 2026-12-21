@@ -23,12 +23,14 @@ router = APIRouter(tags=["health"])
 @router.get("/", include_in_schema=False)
 @router.head("/", include_in_schema=False)
 def root() -> RedirectResponse:
-    """The bare URL (the README's live-demo link) lands on the interactive docs
-    instead of a 404. 307, not 301: a permanent redirect is cached by
-    browsers, and the landing page may change. /docs and /openapi.json are
-    FastAPI's defaults, served in every environment (read-only, no secrets);
-    tests/unit/test_landing.py checks that for a production config."""
-    return RedirectResponse("/docs", status_code=status.HTTP_307_TEMPORARY_REDIRECT)
+    """The bare URL (the README's live-demo link) lands on the guided
+    playground, which anyone can use without reading API docs; it links to
+    /docs for engineers. 307, not 301: a permanent redirect is cached by
+    browsers, and this one already changed once (it pointed at /docs in
+    1.0.0). /docs and /openapi.json are FastAPI's defaults, served in every
+    environment (read-only, no secrets); tests/unit/test_landing.py checks
+    both for a production config."""
+    return RedirectResponse("/playground", status_code=status.HTTP_307_TEMPORARY_REDIRECT)
 
 
 @router.get("/health", response_model=HealthOut)

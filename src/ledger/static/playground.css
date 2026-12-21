@@ -121,3 +121,6 @@ td.out { color: var(--bad); }
 .trials { list-style: none; padding: 0; margin: 1rem 0; }
 h3 { font-size: 1.1rem; margin: 0 0 0.25rem; }
 #break { margin-top: 2rem; }
+
+.links { margin: 0 0 0.5rem; }
+footer { margin-top: 2.5rem; padding-top: 1rem; border-top: 1px solid var(--line); color: var(--muted); }

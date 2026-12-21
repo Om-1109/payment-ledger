@@ -1,8 +1,9 @@
-"""The live demo's front door: the bare URL must land on the interactive docs.
+"""The live demo's front door: the bare URL must land on the playground.
 
-Recruiters click the README's live link, which is the bare URL; before this,
-it answered 404 {"error": {"code": "not_found", ...}}. Checked with a
-**production** config, so turning the docs off in production fails here.
+Recruiters click the README's live link, which is the bare URL. In 1.0.0 it
+went to /docs (before that, a 404); since 1.1.0 it goes to the guided
+playground, which links to /docs. Checked with a **production** config, so
+turning the playground or the docs off in production fails here.
 Needs no database or Redis: none of these routes touches them.
 """
 
@@ -28,24 +29,36 @@ def client() -> Iterator[TestClient]:
         yield c
 
 
-def test_the_bare_url_redirects_to_the_docs(client: TestClient) -> None:
+def test_the_bare_url_redirects_to_the_playground(client: TestClient) -> None:
     resp = client.get("/", follow_redirects=False)
     assert resp.status_code == 307  # temporary: browsers don't cache it
-    assert resp.headers["location"] == "/docs"
+    assert resp.headers["location"] == "/playground"
 
 
 def test_head_on_the_bare_url_redirects_too(client: TestClient) -> None:
     """Uptime monitors and link checkers send HEAD (it was a 405)."""
     resp = client.head("/", follow_redirects=False)
     assert resp.status_code == 307
-    assert resp.headers["location"] == "/docs"
+    assert resp.headers["location"] == "/playground"
 
 
-def test_following_it_shows_the_interactive_docs(client: TestClient) -> None:
+def test_following_it_shows_the_playground(client: TestClient) -> None:
     resp = client.get("/")
     assert resp.status_code == 200
-    assert resp.url.path == "/docs"
+    assert resp.url.path == "/playground"
     assert "text/html" in resp.headers["content-type"]
+    assert 'src="/playground/app.js"' in resp.text  # the page, not an error body
+
+
+def test_the_playground_links_to_the_docs_and_the_source(client: TestClient) -> None:
+    text = client.get("/playground").text
+    assert 'href="/docs"' in text
+    assert 'href="https://github.com/' in text
+
+
+def test_the_interactive_docs_are_served_in_production(client: TestClient) -> None:
+    resp = client.get("/docs")
+    assert resp.status_code == 200
     assert "swagger-ui" in resp.text  # FastAPI's docs page, not an error body
 
 
