@@ -14,7 +14,9 @@
       <h1>payment-ledger</h1>
       <p class="lead">A payments API built so it can never charge a customer twice or lose
         money. Press the buttons in order to send real requests to it.</p>
-      <p class="note">No real money: this is a demo shared by every visitor.</p>
+      <p class="note">No real money: this is a demo shared by every visitor. One full run,
+        "Try to break it" included, sends 9 requests; the demo allows 10 at once, then one
+        every 10 seconds.</p>
     </header>
 
     <p id="status" class="status" role="status" aria-live="polite">Loading…</p>
@@ -53,6 +55,37 @@
         <div class="result" aria-live="polite"></div>
       </li>
     </ol>
+
+    <section id="break" hidden>
+      <h2>Try to break it</h2>
+      <p class="what">Things that go wrong in real payment systems. Each button sends one request.</p>
+      <ul class="trials">
+        <li class="step trial" data-step="replay">
+          <h3>Retry the same payment</h3>
+          <p class="what">As if the app timed out and sent the Rs 500 payment again, with the same Idempotency-Key.</p>
+          <button type="button" class="go">Send it again</button>
+          <div class="result" aria-live="polite"></div>
+        </li>
+        <li class="step trial" data-step="overRefund">
+          <h3>Refund more than was paid</h3>
+          <p class="what">Ask for Rs 600 back on a Rs 500 payment.</p>
+          <button type="button" class="go">Refund Rs 600</button>
+          <div class="result" aria-live="polite"></div>
+        </li>
+        <li class="step trial" data-step="captureAgain">
+          <h3>Capture twice</h3>
+          <p class="what">Try to take the Rs 500 a second time.</p>
+          <button type="button" class="go">Capture again</button>
+          <div class="result" aria-live="polite"></div>
+        </li>
+        <li class="step trial" data-step="recheck">
+          <h3>Check the ledger again</h3>
+          <p class="what">See whether any of that moved money.</p>
+          <button type="button" class="go">Show ledger</button>
+          <div class="result" aria-live="polite"></div>
+        </li>
+      </ul>
+    </section>
 
     <button type="button" id="restart" class="secondary" hidden>Start over with a new customer</button>
   </main>

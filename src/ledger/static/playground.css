@@ -116,3 +116,8 @@ tfoot th, tfoot td { border-top: 2px solid var(--ink); border-bottom: 0; font-we
 td.in { color: var(--ok); }
 td.out { color: var(--bad); }
 .balance { font-weight: 600; margin: 0.75rem 0 0.25rem; }
+
+/* "Try to break it": same cards as the steps, without the step numbers. */
+.trials { list-style: none; padding: 0; margin: 1rem 0; }
+h3 { font-size: 1.1rem; margin: 0 0 0.25rem; }
+#break { margin-top: 2rem; }

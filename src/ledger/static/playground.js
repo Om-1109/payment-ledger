@@ -13,8 +13,10 @@ const KEY = document.querySelector('meta[name="demo-api-key"]').content;
 
 const AUTHORIZE_PAISE = 50000; // Rs 500
 const REFUND_PAISE = 20000; // Rs 200
+const OVER_REFUND_PAISE = 60000; // Rs 600: more than was ever captured
 
 const STEP_ORDER = ["customer", "authorize", "capture", "refund", "ledger"];
+const TRIALS = ["replay", "overRefund", "captureAgain", "recheck"];
 
 // What this visitor has created so far. Nothing is stored between visits.
 let state = {};
@@ -83,7 +85,7 @@ async function call(method, path, { body, idempotencyKey } = {}) {
     json !== null ? JSON.stringify(json, null, 2) : text,
   ].join("\n");
 
-  return { ok: resp.ok, status: resp.status, headers: resp.headers, json, requestText, responseText };
+  return { ok: resp.ok, status: resp.status, headers: resp.headers, json, text, requestText, responseText };
 }
 
 // A refusal in one plain sentence, from the API's {"error": {code, message}}.
@@ -113,6 +115,7 @@ const STEPS = {
     });
     if (!r.ok) return { r, said: refusal(r) };
     state.paymentId = r.json.id;
+    state.authorizeText = r.text; // to show that a replay is byte-identical
     return {
       r,
       said: `Payment authorized for ${rupees(r.json.amount_paise)}. No money has moved yet, so the ledger is still empty.`,
@@ -136,6 +139,7 @@ const STEPS = {
       idempotencyKey: crypto.randomUUID(),
     });
     if (!r.ok) return { r, said: refusal(r) };
+    state.payment = r.json;
     const kept = r.json.amount_paise - r.json.refunded_paise;
     return {
       r,
@@ -147,6 +151,7 @@ const STEPS = {
     const r = await call("GET", `/v1/payments/${state.paymentId}`);
     if (!r.ok) return { r, said: refusal(r) };
     const n = r.json.entries.length;
+    state.entryCount = n;
     return {
       r,
       said: `This payment has ${n} ledger entries. Every movement has two sides, so they add up to zero.`,
@@ -234,16 +239,91 @@ function ledgerView(payment) {
   return wrap;
 }
 
+// ------------------------------------------------------------------ try to break it
+
+// Each trial says what was expected; a result that isn't is reported as
+// "Unexpected", never dressed up as a success.
+function errorCode(r) {
+  return r.json && r.json.error ? r.json.error.code : null;
+}
+
+function unexpected(r) {
+  return { r, good: false, said: `Unexpected result (HTTP ${r.status}). ${refusal(r)}` };
+}
+
+const TRIAL_RUNS = {
+  // A shopper's app times out and retries: same Idempotency-Key, same body.
+  async replay() {
+    const r = await call("POST", "/v1/payments", {
+      body: state.authorizeBody,
+      idempotencyKey: state.authorizeKey,
+    });
+    const replayed = r.headers.get("Idempotent-Replayed") === "true";
+    if (r.status !== 201 || !r.json || r.json.id !== state.paymentId || !replayed) return unexpected(r);
+    const identical = r.text === state.authorizeText;
+    return {
+      r,
+      good: true,
+      said:
+        `Same payment as step 2, not a new one: the server recognised the Idempotency-Key and replayed its stored answer${identical ? " byte for byte" : ""}. The customer was charged once. ` +
+        "(That is why it still says \"authorized\": it is the original answer, not the payment's status now.)",
+    };
+  },
+
+  async overRefund() {
+    const r = await call("POST", `/v1/payments/${state.paymentId}/refund`, {
+      body: { amount_paise: OVER_REFUND_PAISE },
+      idempotencyKey: crypto.randomUUID(),
+    });
+    if (r.status !== 422 || errorCode(r) !== "refund_exceeds_available") return unexpected(r);
+    const left = state.payment.amount_paise - state.payment.refunded_paise;
+    return {
+      r,
+      good: true,
+      said: `Refused: only ${rupees(left)} of the ${rupees(state.payment.amount_paise)} is left to refund, so a ${rupees(OVER_REFUND_PAISE)} refund can't go through. Nothing was written.`,
+    };
+  },
+
+  async captureAgain() {
+    const r = await call("POST", `/v1/payments/${state.paymentId}/capture`, {
+      idempotencyKey: crypto.randomUUID(),
+    });
+    if (r.status !== 409 || errorCode(r) !== "invalid_transition") return unexpected(r);
+    return {
+      r,
+      good: true,
+      said: "Refused: this payment was already captured. A payment can only be captured once, straight after it is authorized, so the customer can't pay twice.",
+    };
+  },
+
+  async recheck() {
+    const r = await call("GET", `/v1/payments/${state.paymentId}`);
+    if (!r.ok) return unexpected(r);
+    const n = r.json.entries.length;
+    const same = n === state.entryCount;
+    return {
+      r,
+      good: same,
+      said: same
+        ? `Still ${n} entries, the same as in step 5: none of the attempts above moved any money.`
+        : `The ledger changed: ${n} entries now, ${state.entryCount} before.`,
+      extra: ledgerView(r.json),
+    };
+  },
+};
+
 // ------------------------------------------------------------------ the page
 
 function stepNode(name) {
   return document.querySelector(`.step[data-step="${name}"]`);
 }
 
-function render(name, { r, said, extra }) {
+// good: whether this is the outcome we wanted. For a step that is a 2xx;
+// for a "try to break it" trial it is usually a refusal.
+function render(name, { r, said, extra, good = r.ok }) {
   const result = stepNode(name).querySelector(".result");
   result.replaceChildren();
-  result.append(el("p", { class: `said ${r.ok ? "ok" : "bad"}` }, said));
+  result.append(el("p", { class: `said ${good ? "ok" : "bad"}` }, said));
   if (extra) result.append(extra);
   const details = el("details");
   details.append(
@@ -282,7 +362,8 @@ async function runStep(name) {
   if (outcome.r.ok) {
     const next = STEP_ORDER[STEP_ORDER.indexOf(name) + 1] ?? null;
     unlock(next);
-    setStatus(next ? "Done. Next step below." : "Done: that's the whole flow.");
+    setStatus(next ? "Done. Next step below." : "Done: that's the whole flow. Now try to break it, below.");
+    if (!next) document.getElementById("break").hidden = false;
     document.getElementById("restart").hidden = false;
   } else {
     setStatus("The server refused that request. See the step for why.");
@@ -290,10 +371,37 @@ async function runStep(name) {
   }
 }
 
+// One request per trial: after any answer from the server the button stays
+// off, so a full run always fits the demo's rate limit. Only a network
+// error (no answer) lets it be pressed again.
+async function runTrial(name) {
+  const button = stepNode(name).querySelector(".go");
+  button.disabled = true;
+  setStatus("Sending…");
+  let outcome;
+  try {
+    outcome = await TRIAL_RUNS[name]();
+  } catch {
+    setStatus("Couldn't reach the server. Check your connection and press the button again.");
+    button.disabled = false;
+    return;
+  }
+  render(name, outcome);
+  stepNode(name).classList.add("done");
+  setStatus(outcome.good ? "Done. The result is explained below the button." : "That didn't go as expected: see below the button.");
+}
+
 function restart() {
   state = {};
   for (const name of STEP_ORDER) stepNode(name).querySelector(".result").replaceChildren();
   document.getElementById("restart").hidden = true;
+  document.getElementById("break").hidden = true;
+  for (const name of TRIALS) {
+    const node = stepNode(name);
+    node.querySelector(".result").replaceChildren();
+    node.querySelector(".go").disabled = false;
+    node.classList.remove("done");
+  }
   unlock(STEP_ORDER[0]);
   setStatus("Ready. Start with step 1.");
 }
@@ -309,6 +417,9 @@ document.addEventListener("DOMContentLoaded", () => {
   }
   for (const name of STEP_ORDER) {
     stepNode(name).querySelector(".go").addEventListener("click", () => runStep(name));
+  }
+  for (const name of TRIALS) {
+    stepNode(name).querySelector(".go").addEventListener("click", () => runTrial(name));
   }
   document.getElementById("restart").addEventListener("click", restart);
   restart();
