@@ -1,0 +1,55 @@
+"""The live demo's front door: the bare URL must land on the interactive docs.
+
+Recruiters click the README's live link, which is the bare URL; before this,
+it answered 404 {"error": {"code": "not_found", ...}}. Checked with a
+**production** config, so turning the docs off in production fails here.
+Needs no database or Redis: none of these routes touches them.
+"""
+
+from collections.abc import Iterator
+
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import SecretStr
+
+from ledger.config import Settings
+from ledger.main import create_app
+
+
+@pytest.fixture
+def client() -> Iterator[TestClient]:
+    settings = Settings(
+        database_url="postgresql+psycopg://u:p@unused/db",
+        environment="production",
+        metrics_token=SecretStr("t" * 32),  # production refuses to start without one
+        rate_limit_enabled=False,
+    )
+    with TestClient(create_app(settings)) as c:
+        yield c
+
+
+def test_the_bare_url_redirects_to_the_docs(client: TestClient) -> None:
+    resp = client.get("/", follow_redirects=False)
+    assert resp.status_code == 307  # temporary: browsers don't cache it
+    assert resp.headers["location"] == "/docs"
+
+
+def test_following_it_shows_the_interactive_docs(client: TestClient) -> None:
+    resp = client.get("/")
+    assert resp.status_code == 200
+    assert resp.url.path == "/docs"
+    assert "text/html" in resp.headers["content-type"]
+    assert "swagger-ui" in resp.text  # FastAPI's docs page, not an error body
+
+
+def test_the_openapi_schema_is_served_in_production(client: TestClient) -> None:
+    resp = client.get("/openapi.json")
+    assert resp.status_code == 200
+    schema = resp.json()
+    assert schema["info"]["title"] == "payment-ledger"
+    assert "/v1/payments" in schema["paths"]
+
+
+def test_the_redirect_is_not_an_api_endpoint(client: TestClient) -> None:
+    """Kept out of the schema, so the docs list only the real API."""
+    assert "/" not in client.get("/openapi.json").json()["paths"]

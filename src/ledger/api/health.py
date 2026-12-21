@@ -1,8 +1,12 @@
-"""Liveness + database connectivity check."""
+"""Public routes outside /v1: the landing redirect and the health check.
+
+No auth and no rate limit (they are not on a /v1 router).
+"""
 
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Response, status
+from fastapi.responses import RedirectResponse
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -11,6 +15,16 @@ from ledger.api.schemas import HealthOut
 from ledger.db.session import get_session
 
 router = APIRouter(tags=["health"])
+
+
+@router.get("/", include_in_schema=False)
+def root() -> RedirectResponse:
+    """The bare URL (the README's live-demo link) lands on the interactive docs
+    instead of a 404. 307, not 301: a permanent redirect is cached by
+    browsers, and the landing page may change. /docs and /openapi.json are
+    FastAPI's defaults, served in every environment (read-only, no secrets);
+    tests/unit/test_landing.py checks that for a production config."""
+    return RedirectResponse("/docs", status_code=status.HTTP_307_TEMPORARY_REDIRECT)
 
 
 @router.get("/health", response_model=HealthOut)
