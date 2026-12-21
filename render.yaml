@@ -33,6 +33,13 @@ services:
       # python -c "import secrets; print(secrets.token_urlsafe(32))"
       - key: METRICS_TOKEN
         sync: false
+      # The demo merchant's API key, handed to the browser playground
+      # (/playground) and named in /docs (ADR 0008). Public on purpose, but
+      # set in the dashboard like a secret: rotating it is then a dashboard
+      # change, and the repo holds only one copy of it (the README's).
+      # Unset: the playground says "demo not configured".
+      - key: DEMO_API_KEY
+        sync: false
       # Internal URL of ledger-kv over the private network (same region).
       - key: REDIS_URL
         fromService:
