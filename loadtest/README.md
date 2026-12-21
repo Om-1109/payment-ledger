@@ -28,6 +28,7 @@ Watch it live on the Grafana dashboard at http://localhost:3000.
 | `lib.js` | Loads `keys.json`; VU *i* uses merchant *(i-1) mod N*; counts responses by outcome (`ledger_responses{outcome}`, `ledger_409{code}`); tags latency by endpoint (`name`). |
 | `mix.js` | Each iteration is one payment's life (weights below). `EXECUTOR` = `closed` (default), `arrival` or `ramp` (below). Env: `VUS`, `DURATION`, `THINK_MS`, `RATE`, `MAX_VUS`, `STEPS`, `RAMP_S`, `HOLD_S`, `KEYS_FILE`. |
 | `storm.js` | `VUS` (default 20) requests with one key, released together. Env: `VUS`, `MERCHANT`, `BURST`, `REFILL_PER_S`, `KEYS_FILE`. |
+| `live-smoke.js` | Smoke run against the **live deploy**, no merchant key: `/health`, the 401 paths, an unknown-key lookup; ~185 requests. Env: `BASE_URL` (required), `DURATION`, `HEALTH_RATE`, `AUTH_RATE`. Results: `docs/benchmarks.md`, "Live smoke run". |
 | `bench.sh` | The benchmark: `ramp` phase, then `run <capacity>` phase; `check-invariants` after every run; raw output to `docs/benchmarks/raw/` (`BENCH_OUT` for elsewhere). |
 | `ramp_table.py` | Ramp summary JSON -> per-level table, and the capacity by a fixed rule (>= 95% of offered iterations done, p95 < 500 ms, every lower level too). |
 

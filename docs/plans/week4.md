@@ -1,10 +1,15 @@
 # Week 4 plan: metrics, load test, deploy, public demo, v1.0.0
 
-- **Status:** step 5 in progress: 5a–5c committed (ADR 0007 revised: Render
-  Free + Render Key Value Free + Neon Free, Singapore; `render.yaml`). 5d
-  (`docs/runbook.md`) waiting to be committed. Next: 5e smoke run once the
-  user has deployed (their "you do" list is the runbook's First deploy).
-- **Updated:** 2026-12-20
+- **Status:** step 5 in progress: 5a–5d committed (ADR 0007 revised: Render
+  Free + Render Key Value Free + Neon Free, Singapore; `render.yaml`;
+  `docs/runbook.md`). Deployed and live at https://ledger-api-rbvq.onrender.com
+  since 2026-12-21 (the user created a merchant and made a live authorize +
+  capture). Two first-deploy fixes: start script `bin/migrate-and-serve`
+  (inline `sh -c` exited 127) and `sslrootcert=<CA file>` (`system` finds no
+  CAs with psycopg-binary). 5e done: live smoke run with no merchant key
+  (`loadtest/live-smoke.js`), 187/187 checks, recorded separately in
+  `docs/benchmarks.md` ("Live smoke run"). Next: step 6 (public demo).
+- **Updated:** 2026-12-21
 - **How we work** (CLAUDE.md): one step at a time. After each step: 3–5 bullets
   on what and why, a command to verify, a Conventional Commit message, then
   stop and wait for "next".

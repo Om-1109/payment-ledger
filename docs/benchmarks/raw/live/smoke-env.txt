@@ -1,0 +1,6 @@
+date_utc: 2026-12-21T06:24:43Z
+target: https://ledger-api-rbvq.onrender.com (Render Free, Singapore; Neon Free, AWS Singapore; Render Key Value Free)
+git: repo at 1af7f92 when run (the deployed commit is not visible without a key or the dashboard; the user deployed after the TLS fix); uncommitted: docs + this script only, no app code
+k6: k6 v2.4.0 (commit/dd9395906d, go1.27.3, linux/amd64)
+client: the laptop in benchmarks.md Setup (WSL2), home internet connection; k6 in Docker
+script: loadtest/live-smoke.js, DURATION=60s HEALTH_RATE=2 AUTH_RATE=1

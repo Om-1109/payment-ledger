@@ -1,0 +1,248 @@
+{
+    "root_group": {
+        "name": "",
+        "path": "",
+        "id": "d41d8cd98f00b204e9800998ecf8427e",
+        "groups": {
+            "setup": {
+                "id": "5c0f8025f7e0b6654089e5b00e950f1a",
+                "groups": {},
+                "checks": {
+                    "health 200, database ok": {
+                        "name": "health 200, database ok",
+                        "path": "::setup::health 200, database ok",
+                        "id": "e16ac1af92eda4239e7da7bae4ff93ab",
+                        "passes": 1,
+                        "fails": 0
+                    },
+                    "metrics without token: 401": {
+                        "fails": 0,
+                        "name": "metrics without token: 401",
+                        "path": "::setup::metrics without token: 401",
+                        "id": "25805c7a2ee6f9f664c6749767884beb",
+                        "passes": 1
+                    },
+                    "payment without key: 401 unauthenticated": {
+                        "name": "payment without key: 401 unauthenticated",
+                        "path": "::setup::payment without key: 401 unauthenticated",
+                        "id": "cf48d4b4dcbf5db7d68dcebaf3364daf",
+                        "passes": 1,
+                        "fails": 0
+                    },
+                    "payment without key: WWW-Authenticate": {
+                        "passes": 1,
+                        "fails": 0,
+                        "name": "payment without key: WWW-Authenticate",
+                        "path": "::setup::payment without key: WWW-Authenticate",
+                        "id": "473347a799df853fafbb13904e3ec83b"
+                    },
+                    "malformed key: 401 unauthenticated": {
+                        "name": "malformed key: 401 unauthenticated",
+                        "path": "::setup::malformed key: 401 unauthenticated",
+                        "id": "eeb8ab03e10ac38ea983026a9ee95912",
+                        "passes": 1,
+                        "fails": 0
+                    }
+                },
+                "name": "setup",
+                "path": "::setup"
+            }
+        },
+        "checks": {
+            "health 200": {
+                "passes": 121,
+                "fails": 0,
+                "name": "health 200",
+                "path": "::health 200",
+                "id": "8e4f90a842a57472549a6b2cf699032d"
+            },
+            "unknown key: 401 unauthenticated": {
+                "name": "unknown key: 401 unauthenticated",
+                "path": "::unknown key: 401 unauthenticated",
+                "id": "92847026c0b8565d03fca809e2ec4bb5",
+                "passes": 61,
+                "fails": 0
+            }
+        }
+    },
+    "metrics": {
+        "http_req_duration{name:auth_lookup}": {
+            "min": 118.658391,
+            "med": 138.727131,
+            "p(90)": 179.857453,
+            "p(95)": 196.923425,
+            "p(99)": 344.3823965999999,
+            "max": 391.510245,
+            "count": 61,
+            "thresholds": {
+                "p(99)>=0": false
+            }
+        },
+        "http_req_duration{expected_response:true}": {
+            "p(90)": 334.2688945,
+            "p(95)": 443.54684149999997,
+            "p(99)": 1413.86987255,
+            "max": 2637.114141,
+            "count": 186,
+            "min": 108.608399,
+            "med": 134.4474585
+        },
+        "iterations": {
+            "count": 182,
+            "rate": 2.9796854695917214
+        },
+        "dropped_iterations": {
+            "count": 0,
+            "rate": 0,
+            "thresholds": {
+                "count==0": false
+            }
+        },
+        "http_req_waiting{name:health}": {
+            "count": 121,
+            "min": 108.273104,
+            "med": 132.708657,
+            "p(90)": 414.637967,
+            "p(95)": 454.538339,
+            "p(99)": 1429.7100466,
+            "max": 2636.186947,
+            "thresholds": {
+                "p(99)>=0": false
+            }
+        },
+        "data_received": {
+            "count": 82738,
+            "rate": 1354.5781119949443
+        },
+        "http_req_waiting": {
+            "min": 108.273104,
+            "med": 132.88350400000002,
+            "p(90)": 331.56121900000005,
+            "p(95)": 440.03523075,
+            "p(99)": 1413.30995705,
+            "max": 2636.186947,
+            "count": 186
+        },
+        "http_req_tls_handshaking": {
+            "count": 186,
+            "min": 0,
+            "med": 0,
+            "p(90)": 0,
+            "p(95)": 36.9898555,
+            "p(99)": 59.62592165000004,
+            "max": 4684.292987
+        },
+        "iteration_duration": {
+            "p(99)": 1663.8691175699971,
+            "max": 5084.077525,
+            "count": 182,
+            "min": 108.794413,
+            "med": 137.4354715,
+            "p(90)": 390.4870880000001,
+            "p(95)": 449.16146504999995
+        },
+        "http_req_blocked": {
+            "p(90)": 0.001032,
+            "p(95)": 63.0127745,
+            "p(99)": 168.50115530000014,
+            "max": 4711.939769,
+            "count": 186,
+            "min": 0.000201,
+            "med": 0.000652
+        },
+        "http_req_connecting{name:health}": {
+            "min": 0,
+            "med": 0,
+            "p(90)": 0,
+            "p(95)": 0,
+            "p(99)": 40.13627659999999,
+            "max": 80.512958,
+            "count": 121,
+            "thresholds": {
+                "p(99)>=0": false
+            }
+        },
+        "http_req_failed": {
+            "passes": 0,
+            "fails": 186,
+            "thresholds": {
+                "rate==0": false
+            },
+            "value": 0
+        },
+        "http_req_sending": {
+            "min": 0.03703,
+            "med": 0.2018365,
+            "p(90)": 0.32755449999999997,
+            "p(95)": 0.3653155,
+            "p(99)": 0.4470212000000003,
+            "max": 0.939702,
+            "count": 186
+        },
+        "data_sent": {
+            "count": 36901,
+            "rate": 604.1394149088138
+        },
+        "vus": {
+            "value": 1,
+            "min": 0,
+            "max": 2
+        },
+        "http_reqs": {
+            "rate": 3.0451730623300013,
+            "count": 186
+        },
+        "checks": {
+            "passes": 187,
+            "fails": 0,
+            "thresholds": {
+                "rate==1": false
+            },
+            "value": 1
+        },
+        "http_req_duration{name:health}": {
+            "p(95)": 454.816248,
+            "p(99)": 1430.1561146,
+            "max": 2637.114141,
+            "count": 121,
+            "min": 108.608399,
+            "med": 133.154106,
+            "p(90)": 414.999071,
+            "thresholds": {
+                "p(99)>=0": false
+            }
+        },
+        "http_req_connecting": {
+            "med": 0,
+            "p(90)": 0,
+            "p(95)": 25.882056,
+            "p(99)": 80.3153891,
+            "max": 147.957967,
+            "count": 186,
+            "min": 0
+        },
+        "vus_max": {
+            "value": 10,
+            "min": 10,
+            "max": 10
+        },
+        "http_req_duration": {
+            "min": 108.608399,
+            "med": 134.4474585,
+            "p(90)": 334.2688945,
+            "p(95)": 443.54684149999997,
+            "p(99)": 1413.86987255,
+            "max": 2637.114141,
+            "count": 186
+        },
+        "http_req_receiving": {
+            "p(90)": 4.1965185,
+            "p(95)": 5.312526500000001,
+            "p(99)": 6.303617100000008,
+            "max": 9.560495,
+            "count": 186,
+            "min": 0.030236,
+            "med": 0.1320115
+        }
+    }
+}

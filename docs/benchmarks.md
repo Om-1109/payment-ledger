@@ -3,8 +3,9 @@
 Local benchmark of the payments API, Week 4 step 4 (2026-12-20). Every number
 here comes from a file in [`raw/`](benchmarks/raw/) (k6 `--summary-export`
 JSON, k6's printed summary, `check-invariants` output, Prometheus queries).
-No number is from a deployed instance: the free tier gets its own smoke run,
-reported separately (Week 4 step 5).
+No number outside [Live smoke run](#live-smoke-run-deployed-free-tier-2026-12-21)
+is from a deployed instance: the free tier's smoke run is reported there,
+separately, and is not comparable with the local numbers.
 
 ## Summary
 
@@ -251,6 +252,59 @@ off, and check for scrape gaps before trusting a run.**
   queue) so overload is shed fast with 503s instead of collapsing
   throughput.
 
+## Live smoke run (deployed free tier, 2026-12-21)
+
+A **smoke run, not a benchmark**: does the public deploy work, and what
+latency does a client see? One 60-second run, 186 requests, made with **no
+merchant key**, so it only reaches what an anonymous caller can and writes
+nothing. Raw files: [`raw/live/`](benchmarks/raw/live/).
+
+| | |
+|---|---|
+| Target | `https://ledger-api-rbvq.onrender.com`: Render Free web service (0.1 CPU, 512 MB, 1 uvicorn worker), Neon Free Postgres and Render Key Value Free, all in Singapore ([ADR 0007](decisions/0007-hosting.md)) |
+| When | 2026-12-21 06:24:43 UTC; the service was awake (first request 313 ms) |
+| Client | the laptop in [Setup](#setup), over a home internet connection, so every number includes the public internet both ways; k6 v2.4.0 in Docker |
+| Script | [`loadtest/live-smoke.js`](../loadtest/live-smoke.js), open model: `/health` at 2 req/s + an auth lookup at 1 req/s, 60 s |
+
+**What was checked (all passed, 187/187 checks, 0 failed requests, 0 dropped iterations):**
+
+- `GET /health` → 200 `{"status":"ok","database":"ok"}` (one `SELECT 1` on Neon), 121 times.
+- `GET /metrics` without a token → 401: `METRICS_TOKEN` is enforced in production.
+- `POST /v1/payments` with no key → 401 `unauthenticated` with `WWW-Authenticate`;
+  with a malformed key → 401 (rejected by shape, before the database).
+- `POST /v1/payments` with a fresh, well-formed random key → 401
+  `unauthenticated`, 61 times: the key lookup runs on Neon and finds nothing.
+  Authentication comes first, so the rate limiter and the write path were never reached.
+
+| Endpoint (count) | min | p50 | p90 | p95 | p99 | max |
+|---|---|---|---|---|---|---|
+| `GET /health` (121) | 109 ms | 133 ms | 415 ms | 455 ms | 1.43 s | 2.63 s |
+| `POST /v1/payments`, unknown key → 401 (61) | 119 ms | 139 ms | 180 ms | 197 ms | 344 ms | 392 ms |
+
+- **~110 ms is the floor** (the fastest request): mostly the network path
+  from the client to Singapore and back. The local benchmark's p50 was 12 ms,
+  so on this path the network, not the API, dominates a typical request.
+- **`/health` has a tail the auth lookup doesn't** (p90 415 ms vs 180 ms;
+  max 2.63 s), although both make one Neon query per request. One 60-second
+  run can't say why: candidates are the free instance's 0.1 CPU share and
+  connection setup to Neon. Not investigated; a longer run with server-side
+  timings (`/metrics`, which needs the token) would tell.
+
+**Not covered here** (they need a merchant key): authorize/capture/refund/
+void latency, the rate limiter (429s), idempotent replays. The user ran one
+live authorize + capture by hand on 2026-12-21. Not measured: cold-start
+time (the service was awake) and throughput (a free 0.1-CPU instance is not
+something to load-test; Render can suspend a free service for unusual
+traffic).
+
+Reproduce (≈185 requests; keep it small):
+
+```bash
+BENCH_OUT=$PWD/docs/benchmarks/raw/live docker compose run --rm \
+  --user "$(id -u):$(id -g)" -e BASE_URL=https://ledger-api-rbvq.onrender.com \
+  k6 run --summary-export=/out/smoke.json live-smoke.js
+```
+
 ## Reproduce
 
 ```bash
@@ -272,3 +326,5 @@ the scripts without overwriting `raw/`, set `BENCH_OUT=/some/dir`.
 `ramp-01-steps.table.txt`, `prometheus.txt`.
 `raw/attempt1-hold30s/` and `raw/attempt2-run-interrupted/`: the same,
 for the two earlier attempts, each with its own `prometheus.txt`.
+`raw/live/`: the live smoke run (`smoke.json`, `smoke.txt` without k6's
+progress lines, `smoke-env.txt`).

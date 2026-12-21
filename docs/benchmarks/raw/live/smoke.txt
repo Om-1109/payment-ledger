@@ -1,0 +1,266 @@
+ Container payment-ledger-k6-run-7c13871e4c84 Creating 
+ Container payment-ledger-k6-run-7c13871e4c84 Created 
+
+         /\      Grafana   /‾‾/  
+    /\  /  \     |\  __   /  /   
+   /  \/    \    | |/ /  /   ‾‾\ 
+  /          \   |   (  |  (‾)  |
+ / __________ \  |_|\_\  \_____/ 
+
+
+     execution: local
+        script: live-smoke.js
+        output: -
+
+     scenarios: (100.00%) 2 scenarios, 40 max VUs, 1m30s max duration (incl. graceful stop):
+              * auth_lookup: 1.00 iterations/s for 1m0s (maxVUs: 5-20, exec: authLookup, gracefulStop: 30s)
+              * health: 2.00 iterations/s for 1m0s (maxVUs: 5-20, exec: health, gracefulStop: 30s)
+
+time="2026-12-21T06:24:44Z" level=info msg="first request: 200 in 313 ms" source=console
+
+auth_lookup   [   1% ] 00/05 VUs  0m00.3s/1m0s  1.00 iters/s
+health        [   1% ] 00/05 VUs  0m00.3s/1m0s  2.00 iters/s
+
+auth_lookup   [   2% ] 00/05 VUs  0m01.3s/1m0s  1.00 iters/s
+health        [   2% ] 01/05 VUs  0m01.3s/1m0s  2.00 iters/s
+
+auth_lookup   [   4% ] 00/05 VUs  0m02.3s/1m0s  1.00 iters/s
+health        [   4% ] 01/05 VUs  0m02.3s/1m0s  2.00 iters/s
+
+auth_lookup   [   6% ] 00/05 VUs  0m03.3s/1m0s  1.00 iters/s
+health        [   6% ] 01/05 VUs  0m03.3s/1m0s  2.00 iters/s
+
+auth_lookup   [   7% ] 01/05 VUs  0m04.3s/1m0s  1.00 iters/s
+health        [   7% ] 01/05 VUs  0m04.3s/1m0s  2.00 iters/s
+
+auth_lookup   [   9% ] 00/05 VUs  0m05.3s/1m0s  1.00 iters/s
+health        [   9% ] 01/05 VUs  0m05.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  11% ] 00/05 VUs  0m06.3s/1m0s  1.00 iters/s
+health        [  11% ] 00/05 VUs  0m06.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  12% ] 00/05 VUs  0m07.3s/1m0s  1.00 iters/s
+health        [  12% ] 00/05 VUs  0m07.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  14% ] 00/05 VUs  0m08.3s/1m0s  1.00 iters/s
+health        [  14% ] 01/05 VUs  0m08.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  16% ] 00/05 VUs  0m09.3s/1m0s  1.00 iters/s
+health        [  16% ] 01/05 VUs  0m09.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  17% ] 00/05 VUs  0m10.3s/1m0s  1.00 iters/s
+health        [  17% ] 00/05 VUs  0m10.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  19% ] 00/05 VUs  0m11.3s/1m0s  1.00 iters/s
+health        [  19% ] 01/05 VUs  0m11.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  21% ] 00/05 VUs  0m12.3s/1m0s  1.00 iters/s
+health        [  21% ] 00/05 VUs  0m12.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  22% ] 00/05 VUs  0m13.3s/1m0s  1.00 iters/s
+health        [  22% ] 00/05 VUs  0m13.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  24% ] 00/05 VUs  0m14.3s/1m0s  1.00 iters/s
+health        [  24% ] 01/05 VUs  0m14.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  26% ] 00/05 VUs  0m15.3s/1m0s  1.00 iters/s
+health        [  26% ] 00/05 VUs  0m15.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  27% ] 00/05 VUs  0m16.3s/1m0s  1.00 iters/s
+health        [  27% ] 00/05 VUs  0m16.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  29% ] 00/05 VUs  0m17.3s/1m0s  1.00 iters/s
+health        [  29% ] 00/05 VUs  0m17.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  31% ] 00/05 VUs  0m18.3s/1m0s  1.00 iters/s
+health        [  31% ] 00/05 VUs  0m18.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  32% ] 00/05 VUs  0m19.3s/1m0s  1.00 iters/s
+health        [  32% ] 00/05 VUs  0m19.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  34% ] 00/05 VUs  0m20.3s/1m0s  1.00 iters/s
+health        [  34% ] 00/05 VUs  0m20.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  36% ] 00/05 VUs  0m21.3s/1m0s  1.00 iters/s
+health        [  36% ] 00/05 VUs  0m21.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  37% ] 00/05 VUs  0m22.3s/1m0s  1.00 iters/s
+health        [  37% ] 00/05 VUs  0m22.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  39% ] 00/05 VUs  0m23.3s/1m0s  1.00 iters/s
+health        [  39% ] 00/05 VUs  0m23.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  41% ] 00/05 VUs  0m24.3s/1m0s  1.00 iters/s
+health        [  41% ] 00/05 VUs  0m24.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  42% ] 00/05 VUs  0m25.3s/1m0s  1.00 iters/s
+health        [  42% ] 00/05 VUs  0m25.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  44% ] 00/05 VUs  0m26.3s/1m0s  1.00 iters/s
+health        [  44% ] 01/05 VUs  0m26.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  46% ] 00/05 VUs  0m27.3s/1m0s  1.00 iters/s
+health        [  46% ] 01/05 VUs  0m27.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  47% ] 00/05 VUs  0m28.3s/1m0s  1.00 iters/s
+health        [  47% ] 01/05 VUs  0m28.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  49% ] 00/05 VUs  0m29.3s/1m0s  1.00 iters/s
+health        [  49% ] 00/05 VUs  0m29.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  51% ] 00/05 VUs  0m30.3s/1m0s  1.00 iters/s
+health        [  51% ] 00/05 VUs  0m30.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  52% ] 00/05 VUs  0m31.3s/1m0s  1.00 iters/s
+health        [  52% ] 00/05 VUs  0m31.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  54% ] 00/05 VUs  0m32.3s/1m0s  1.00 iters/s
+health        [  54% ] 00/05 VUs  0m32.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  56% ] 00/05 VUs  0m33.3s/1m0s  1.00 iters/s
+health        [  56% ] 00/05 VUs  0m33.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  57% ] 01/05 VUs  0m34.3s/1m0s  1.00 iters/s
+health        [  57% ] 00/05 VUs  0m34.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  59% ] 00/05 VUs  0m35.3s/1m0s  1.00 iters/s
+health        [  59% ] 00/05 VUs  0m35.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  61% ] 00/05 VUs  0m36.3s/1m0s  1.00 iters/s
+health        [  61% ] 00/05 VUs  0m36.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  62% ] 00/05 VUs  0m37.3s/1m0s  1.00 iters/s
+health        [  62% ] 00/05 VUs  0m37.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  64% ] 00/05 VUs  0m38.3s/1m0s  1.00 iters/s
+health        [  64% ] 00/05 VUs  0m38.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  66% ] 00/05 VUs  0m39.3s/1m0s  1.00 iters/s
+health        [  66% ] 00/05 VUs  0m39.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  67% ] 00/05 VUs  0m40.3s/1m0s  1.00 iters/s
+health        [  67% ] 00/05 VUs  0m40.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  69% ] 00/05 VUs  0m41.3s/1m0s  1.00 iters/s
+health        [  69% ] 00/05 VUs  0m41.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  71% ] 00/05 VUs  0m42.3s/1m0s  1.00 iters/s
+health        [  71% ] 00/05 VUs  0m42.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  72% ] 00/05 VUs  0m43.3s/1m0s  1.00 iters/s
+health        [  72% ] 00/05 VUs  0m43.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  74% ] 00/05 VUs  0m44.3s/1m0s  1.00 iters/s
+health        [  74% ] 00/05 VUs  0m44.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  76% ] 00/05 VUs  0m45.3s/1m0s  1.00 iters/s
+health        [  76% ] 00/05 VUs  0m45.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  77% ] 00/05 VUs  0m46.3s/1m0s  1.00 iters/s
+health        [  77% ] 00/05 VUs  0m46.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  79% ] 00/05 VUs  0m47.3s/1m0s  1.00 iters/s
+health        [  79% ] 00/05 VUs  0m47.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  81% ] 00/05 VUs  0m48.3s/1m0s  1.00 iters/s
+health        [  81% ] 00/05 VUs  0m48.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  82% ] 00/05 VUs  0m49.3s/1m0s  1.00 iters/s
+health        [  82% ] 00/05 VUs  0m49.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  84% ] 00/05 VUs  0m50.3s/1m0s  1.00 iters/s
+health        [  84% ] 00/05 VUs  0m50.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  86% ] 00/05 VUs  0m51.3s/1m0s  1.00 iters/s
+health        [  86% ] 00/05 VUs  0m51.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  87% ] 00/05 VUs  0m52.3s/1m0s  1.00 iters/s
+health        [  87% ] 00/05 VUs  0m52.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  89% ] 00/05 VUs  0m53.3s/1m0s  1.00 iters/s
+health        [  89% ] 01/05 VUs  0m53.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  91% ] 00/05 VUs  0m54.3s/1m0s  1.00 iters/s
+health        [  91% ] 00/05 VUs  0m54.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  92% ] 00/05 VUs  0m55.3s/1m0s  1.00 iters/s
+health        [  92% ] 00/05 VUs  0m55.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  94% ] 00/05 VUs  0m56.3s/1m0s  1.00 iters/s
+health        [  94% ] 00/05 VUs  0m56.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  96% ] 00/05 VUs  0m57.3s/1m0s  1.00 iters/s
+health        [  96% ] 00/05 VUs  0m57.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  97% ] 00/05 VUs  0m58.3s/1m0s  1.00 iters/s
+health        [  97% ] 01/05 VUs  0m58.3s/1m0s  2.00 iters/s
+
+auth_lookup   [  99% ] 00/05 VUs  0m59.3s/1m0s  1.00 iters/s
+health        [  99% ] 01/05 VUs  0m59.3s/1m0s  2.00 iters/s
+
+auth_lookup ✓ [ 100% ] 00/05 VUs  1m0s  1.00 iters/s
+health      ↓ [ 100% ] 02/05 VUs  1m0s  2.00 iters/s
+
+
+  █ THRESHOLDS 
+
+    checks
+    ✓ 'rate==1' rate=100.00%
+
+    dropped_iterations
+    ✓ 'count==0' count=0
+
+    http_req_connecting{name:health}
+    ✓ 'p(99)>=0' p(99)=40.13ms
+
+    http_req_duration{name:auth_lookup}
+    ✓ 'p(99)>=0' p(99)=344.38ms
+
+    http_req_duration{name:health}
+    ✓ 'p(99)>=0' p(99)=1.43s
+
+    http_req_failed
+    ✓ 'rate==0' rate=0.00%
+
+    http_req_waiting{name:health}
+    ✓ 'p(99)>=0' p(99)=1.42s
+
+
+  █ TOTAL RESULTS 
+
+    checks_total.......: 187     3.061545/s
+    checks_succeeded...: 100.00% 187 out of 187
+    checks_failed......: 0.00%   0 out of 187
+
+    ✓ health 200, database ok
+    ✓ metrics without token: 401
+    ✓ payment without key: 401 unauthenticated
+    ✓ payment without key: WWW-Authenticate
+    ✓ malformed key: 401 unauthenticated
+    ✓ health 200
+    ✓ unknown key: 401 unauthenticated
+
+    HTTP
+    http_req_duration..............: min=108.6ms  med=134.44ms p(90)=334.26ms p(95)=443.54ms p(99)=1.41s    max=2.63s    count=186
+      { expected_response:true }...: min=108.6ms  med=134.44ms p(90)=334.26ms p(95)=443.54ms p(99)=1.41s    max=2.63s    count=186
+      { name:auth_lookup }.........: min=118.65ms med=138.72ms p(90)=179.85ms p(95)=196.92ms p(99)=344.38ms max=391.51ms count=61 
+      { name:health }..............: min=108.6ms  med=133.15ms p(90)=414.99ms p(95)=454.81ms p(99)=1.43s    max=2.63s    count=121
+    http_req_failed................: 0.00% 0 out of 186
+    http_reqs......................: 186   3.045173/s
+
+    EXECUTION
+    dropped_iterations.............: 0     0/s
+    iteration_duration.............: min=108.79ms med=137.43ms p(90)=390.48ms p(95)=449.16ms p(99)=1.66s    max=5.08s    count=182
+    iterations.....................: 182   2.979685/s
+    vus............................: 1     min=0        max=2 
+    vus_max........................: 10    min=10       max=10
+
+    NETWORK
+    data_received..................: 83 kB 1.4 kB/s
+    data_sent......................: 37 kB 604 B/s
+
+
+
+
+auth_lookup ✓ [ 100% ] 00/05 VUs  1m0s  1.00 iters/s
+health      ✓ [ 100% ] 00/05 VUs  1m0s  2.00 iters/s
