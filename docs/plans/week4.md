@@ -1,14 +1,13 @@
 # Week 4 plan: metrics, load test, deploy, public demo, v1.0.0
 
-- **Status:** step 5 in progress: 5a–5d committed (ADR 0007 revised: Render
-  Free + Render Key Value Free + Neon Free, Singapore; `render.yaml`;
-  `docs/runbook.md`). Deployed and live at https://ledger-api-rbvq.onrender.com
-  since 2026-12-21 (the user created a merchant and made a live authorize +
-  capture). Two first-deploy fixes: start script `bin/migrate-and-serve`
-  (inline `sh -c` exited 127) and `sslrootcert=<CA file>` (`system` finds no
-  CAs with psycopg-binary). 5e done: live smoke run with no merchant key
-  (`loadtest/live-smoke.js`), 187/187 checks, recorded separately in
-  `docs/benchmarks.md` ("Live smoke run"). Next: step 6 (public demo).
+- **Status:** step 5 done: live at https://ledger-api-rbvq.onrender.com
+  since 2026-12-21 (ADR 0007; runbook; first-deploy fixes `bin/migrate-and-serve`
+  and `sslrootcert=<CA file>`; keyless live smoke run in `docs/benchmarks.md`).
+  Step 6 in progress: 6.1–6.4 committed (migration 0006 `merchant_rate_limits`,
+  bucket in tokens per minute with per-call limits, override read with the key,
+  `set-rate-limit` / `clear-rate-limit`). 6.5 = ADR 0008 + runbook "Demo
+  merchant". Next: the user creates the demo merchant on Neon and checks its
+  limit (runbook, Demo merchant 1–3), then step 7 (README, publishing the key).
 - **Updated:** 2026-12-21
 - **How we work** (CLAUDE.md): one step at a time. After each step: 3–5 bullets
   on what and why, a command to verify, a Conventional Commit message, then
@@ -43,6 +42,13 @@
   each), on this machine** (12 CPUs, 7 GB RAM, WSL2, everything in local
   Docker). The deployed free tier gets only a small smoke run, reported
   separately.
+
+- **D6 Demo rate limit (approved 2026-12-21, ADR 0008).** (A) The token
+  bucket refills in tokens **per minute** (exact integer units), so a limit
+  can be slower than 1/s. (B) The demo merchant gets **burst 10, 6 per
+  minute**: worst case ~9.5 MB/day of Neon storage (measured 2.3 KB per
+  payment locally), ~105 days to 1 GB. (C) Per-merchant overrides may be
+  **looser or stricter** than the default; operator-only, via the CLI.
 
 ## Steps
 

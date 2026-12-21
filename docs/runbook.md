@@ -104,6 +104,49 @@ one-shot `migrate` service.
   in the dashboard and redeploy. Between the two, expect `/health` 503 once
   the old password stops being accepted.
 
+## Demo merchant
+
+One merchant whose key is **published** so anyone can try the API, with its
+own strict rate limit: **burst 10, 6 per minute** (why, and the risks:
+[ADR 0008](decisions/0008-public-demo.md)). From your laptop, with the Neon
+URL from First deploy, step 2 (`DATABASE_URL='…'` below):
+
+1. **Create it (once):**
+   `DATABASE_URL='…' uv run python -m ledger.cli create-merchant`.
+   Note its `merchant_id`. The key is printed once: it will be public, but
+   keep a copy (the database only has its hash).
+2. **Limit it:**
+   `DATABASE_URL='…' uv run python -m ledger.cli set-rate-limit --merchant-id <demo merchant_id> --burst 10 --refill-per-min 6`
+   prints the stored row. It applies from the next request.
+3. **Check the limit live** (wake the service first: First deploy, step 6).
+   Twelve quick reads: expect ten `200`s, then `429`s.
+   ```bash
+   for i in $(seq 12); do curl -s -o /dev/null -w '%{http_code} ' \
+     -H "Authorization: Bearer $DEMO_KEY" \
+     https://<service>.onrender.com/v1/accounts/<demo merchant_id>/balance; done; echo
+   ```
+   A `429` carries `Retry-After: 10` or less (6/min). Every `200` means the
+   limit isn't applied: check step 2's output, and `ledger-kv` (fail open).
+4. **Publish** the key and merchant id (README, Week 4 step 7). Tell demo
+   users to send a fresh UUID as `Idempotency-Key`: all visitors share one
+   merchant, so `test` from two people collides (ADR 0008).
+
+**Change the limit:** run step 2 again with new numbers (looser or
+stricter). `clear-rate-limit --merchant-id <demo merchant_id>` puts it on
+the global default (burst 20, 10/s): **don't** do that for the demo,
+whose storage worst case at the default is about a day (ADR 0008).
+
+**Rotate the published key** (abuse, or routine): `create-key --merchant-id
+<demo merchant_id>`, publish the new key, then `revoke-key --key-id <old
+key_id>` (Rotate secrets, above). The limit belongs to the merchant, so the
+new key has it already. **Turn the demo off:** revoke its key(s).
+
+**Storage:** at 6/min, someone writing flat out adds about 9.5 MB a day
+(an estimate from the local benchmark's 2.3 KB per payment). Neon → usage
+shows the size; a jump of tens of MB in a week means the demo is being
+hammered: tighten the limit or rotate the key. The ledger can't be emptied:
+a full database means Start over.
+
 ## When something breaks
 
 Start with: `curl -s -o /dev/null -w '%{http_code} %{time_total}s\n' https://<service>.onrender.com/health`.
@@ -116,6 +159,8 @@ Start with: `curl -s -o /dev/null -w '%{http_code} %{time_total}s\n' https://<se
 | **429** with `Retry-After` | the merchant used its burst (20) and refill (10/s) | expected; retry after the header's seconds |
 | Rate limit not applied; log line `Redis unavailable, rate limit not applied (…)` (at most one per interval, with a count of suppressed ones) | `ledger-kv` restarting / under maintenance (free plan) | It fails **open** by design (ADR 0005): requests still succeed. Check `ledger-kv` status in Render. If it lasts, the demo is unprotected: consider pausing `ledger-api`. |
 | `ledger_rate_limit_fail_open_total` keeps rising | same | same |
+| Every demo request gets **429** with `Retry-After` up to 10 | someone used up the demo merchant's shared bucket (10, then 6/min) | expected; it refills in ≤ 100 s once they stop. If it never stops: Demo merchant → rotate the key |
+| Neon storage growing tens of MB a week | the published demo key is being hammered | Demo merchant → tighten the limit or rotate the key |
 | **409** `concurrency_conflict` | two requests on the same payment; the lock wait (2 s) ran out | client retries; frequent ones mean a hot payment |
 | Deploy log: `/bin/sh: 1: alembic upgrade head && …: not found`, exit **127** | `dockerCommand` was changed back to an inline shell command (Render passed it to sh as one word) | set it to `/app/bin/migrate-and-serve` in `render.yaml` and sync the Blueprint (Deploy, above) |
 | Deploy log: `SSL error: certificate verify failed` (Alembic exits) | `DATABASE_URL` has `sslrootcert=system`, or a CA file without Neon's CA | set `sslrootcert=/etc/ssl/certs/ca-certificates.crt` (First deploy, step 2) |
@@ -136,12 +181,14 @@ odd.
 ## Weekly checks (5 minutes)
 
 - Render → Billing: free instance hours, bandwidth, build minutes.
-- Neon → usage: CU-hours and storage (1 GB). The ledger only grows.
+- Neon → usage: CU-hours and storage (1 GB). The ledger only grows; the
+  demo key's worst case is ~9.5 MB/day (Demo merchant, above).
 - `check-invariants` (above).
 
 ## Start over
 
 The ledger is append-only, so a demo database can't be emptied. To reset:
 create a new Neon database (or project), put its URL in `DATABASE_URL`, and
-redeploy (the start command migrates it), then create a merchant again.
+redeploy (the start command migrates it), then create a merchant again (and
+the demo merchant, with its limit: Demo merchant, steps 1–2; its key changes).
 Delete the old database in Neon afterwards.
