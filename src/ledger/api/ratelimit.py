@@ -11,7 +11,9 @@ key and is never stored as a replayable response (D4). GETs, replays and
 invalid bodies all take a token: each one costs us a request's work.
 
 **One bucket per merchant**, not per API key: rotating or adding keys must
-not give a merchant a second budget.
+not give a merchant a second budget. Its size and refill are the merchant's
+own if it has a ``merchant_rate_limits`` row (read by auth, in the same
+query as the key), else the global ``RATE_LIMIT_*`` default.
 
 **Fail open (D3):** if Redis errors or times out, the request is allowed and
 a warning is logged. Rate limiting protects capacity, not correctness:
@@ -28,13 +30,14 @@ import logging
 import threading
 import time
 from collections.abc import Callable
+from typing import Protocol
 
 import redis
 from fastapi import Depends, Request
 from prometheus_client import Counter
 
 from ledger.api.auth import MerchantDep
-from ledger.ratelimit import TokenBucket
+from ledger.ratelimit import BucketLimit, Decision
 from ledger.services.errors import RateLimited
 
 logger = logging.getLogger(__name__)
@@ -72,10 +75,17 @@ class WarningThrottle:
             return suppressed
 
 
+class Bucket(Protocol):
+    """What ``RateLimiter`` needs: ``TokenBucket``, or a test's stand-in.
+    Declared so stand-ins are type-checked against the real signature."""
+
+    def take(self, name: str, cost: int = 1, limit: BucketLimit | None = None) -> Decision: ...
+
+
 class RateLimiter:
     def __init__(
         self,
-        bucket: TokenBucket,
+        bucket: Bucket,
         throttle: WarningThrottle | None = None,
         fail_open_counter: Counter | None = None,
     ) -> None:
@@ -84,10 +94,11 @@ class RateLimiter:
         # Counts every fail-open, unlike the throttled log (Week 4, ADR 0006).
         self.fail_open_counter = fail_open_counter
 
-    def check(self, merchant_key: str) -> None:
-        """Raise ``RateLimited`` if the bucket is empty. Fail open on Redis errors."""
+    def check(self, merchant_key: str, limit: BucketLimit | None = None) -> None:
+        """Raise ``RateLimited`` if the bucket is empty. Fail open on Redis errors.
+        ``limit``: the merchant's own; None = the bucket's default."""
         try:
-            decision = self.bucket.take(merchant_key)
+            decision = self.bucket.take(merchant_key, limit=limit)
         except redis.RedisError as exc:
             if self.fail_open_counter is not None:
                 self.fail_open_counter.inc()
@@ -113,7 +124,7 @@ def enforce_rate_limit(request: Request, merchant: MerchantDep) -> None:
     the thread pool, not the event loop."""
     limiter: RateLimiter | None = request.app.state.rate_limiter
     if limiter is not None:  # None: RATE_LIMIT_ENABLED=false
-        limiter.check(str(merchant.merchant_id))
+        limiter.check(str(merchant.merchant_id), merchant.rate_limit)
 
 
 RATE_LIMIT = Depends(enforce_rate_limit)

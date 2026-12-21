@@ -25,7 +25,8 @@ from dataclasses import dataclass
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from ledger.models import Account, ApiKey, OwnerType
+from ledger.models import Account, ApiKey, MerchantRateLimit, OwnerType
+from ledger.ratelimit import BucketLimit
 from ledger.services.errors import Conflict, NotFound
 from ledger.services.payments import InvalidAccount
 
@@ -53,6 +54,9 @@ class NewKey:
 class AuthenticatedMerchant:
     merchant_id: uuid.UUID
     key_id: uuid.UUID  # which key acted: recorded as the audit actor
+    # The merchant's own rate limit (merchant_rate_limits, migration 0006);
+    # None = the global RATE_LIMIT_* default. Read in the same query as the key.
+    rate_limit: BucketLimit | None = None
 
     @property
     def actor(self) -> str:
@@ -108,19 +112,33 @@ def create_merchant_with_key(session: Session) -> IssuedKey:
 
 
 def authenticate(session: Session, plaintext: str) -> AuthenticatedMerchant | None:
-    """Who is calling: the active key's merchant and key id, or None.
+    """Who is calling: the active key's merchant, key id and rate limit, or None.
 
     None covers unknown, malformed and revoked keys alike. The caller turns
     all of them into the same 401, so an attacker can't tell them apart.
+
+    The merchant's rate-limit override comes from a LEFT JOIN in the same
+    query: no extra round trip per request, and a change (CLI) applies from
+    the next request that starts after it commits.
     """
     if not looks_like_key(plaintext):
         return None
     row = session.execute(
-        select(ApiKey.merchant_id, ApiKey.id).where(
-            ApiKey.key_hash == hash_key(plaintext), ApiKey.revoked_at.is_(None)
+        select(
+            ApiKey.merchant_id,
+            ApiKey.id,
+            MerchantRateLimit.burst,
+            MerchantRateLimit.refill_per_min,
         )
+        .outerjoin(MerchantRateLimit, MerchantRateLimit.merchant_id == ApiKey.merchant_id)
+        .where(ApiKey.key_hash == hash_key(plaintext), ApiKey.revoked_at.is_(None))
     ).one_or_none()
-    return None if row is None else AuthenticatedMerchant(merchant_id=row[0], key_id=row[1])
+    if row is None:
+        return None
+    merchant_id, key_id, burst, refill_per_min = row
+    # Both columns are NOT NULL: either both are set (a row) or neither (no row).
+    limit = None if burst is None else BucketLimit(burst, refill_per_min)
+    return AuthenticatedMerchant(merchant_id=merchant_id, key_id=key_id, rate_limit=limit)
 
 
 def revoke_key(session: Session, key_id: uuid.UUID) -> ApiKey:

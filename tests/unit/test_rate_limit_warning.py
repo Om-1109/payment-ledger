@@ -40,7 +40,7 @@ class StubBucket:
 
 
 def limiter(result: Decision | Exception, clock: FakeClock) -> RateLimiter:
-    return RateLimiter(StubBucket(result), WarningThrottle(10.0, clock))  # type: ignore[arg-type]
+    return RateLimiter(StubBucket(result), WarningThrottle(10.0, clock))
 
 
 def warnings_logged(caplog: pytest.LogCaptureFixture) -> list[str]:

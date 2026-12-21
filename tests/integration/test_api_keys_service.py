@@ -6,11 +6,12 @@ import uuid
 from collections.abc import Iterator
 
 import pytest
-from sqlalchemy import Engine, select, text, update
+from sqlalchemy import Engine, event, select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
-from ledger.models import ApiKey
+from ledger.models import ApiKey, MerchantRateLimit
+from ledger.ratelimit import BucketLimit
 from ledger.services import api_keys as svc
 from ledger.services.errors import DomainError, NotFound
 from ledger.services.payments import InvalidAccount
@@ -162,3 +163,72 @@ def test_concurrent_revoke_waits_and_reports_already_revoked(
 
     assert len(outcome) == 1
     assert isinstance(outcome[0], svc.KeyAlreadyRevoked), f"got {outcome[0]!r}"
+
+
+# ------------------------------------------------------------------ rate-limit override (0006)
+
+
+def set_limit(engine: Engine, merchant_id: uuid.UUID, burst: int, refill_per_min: int) -> None:
+    with Session(engine) as s, s.begin():
+        s.merge(
+            MerchantRateLimit(merchant_id=merchant_id, burst=burst, refill_per_min=refill_per_min)
+        )
+
+
+def authenticated(session: Session, plaintext: str) -> svc.AuthenticatedMerchant:
+    with session.begin():
+        found = svc.authenticate(session, plaintext)
+    assert found is not None
+    return found
+
+
+def test_no_override_means_the_global_default(session: Session) -> None:
+    key = issue(session)
+    assert authenticated(session, key.plaintext).rate_limit is None
+
+
+def test_the_merchants_override_comes_with_the_key(session: Session, engine: Engine) -> None:
+    key = issue(session)
+    set_limit(engine, key.merchant_id, burst=10, refill_per_min=6)
+    assert authenticated(session, key.plaintext).rate_limit == BucketLimit(10, 6)
+
+
+def test_a_changed_override_is_seen_by_the_next_lookup(session: Session, engine: Engine) -> None:
+    key = issue(session)
+    set_limit(engine, key.merchant_id, burst=10, refill_per_min=6)
+    set_limit(engine, key.merchant_id, burst=500, refill_per_min=60_000)  # looser is allowed
+    assert authenticated(session, key.plaintext).rate_limit == BucketLimit(500, 60_000)
+
+
+def test_another_merchants_override_is_not_applied(session: Session, engine: Engine) -> None:
+    mine, other = issue(session), issue(session)
+    set_limit(engine, other.merchant_id, burst=1, refill_per_min=1)
+    assert authenticated(session, mine.plaintext).rate_limit is None
+
+
+def test_every_key_of_the_merchant_gets_its_limit(session: Session, engine: Engine) -> None:
+    """The limit belongs to the merchant, not the key (one bucket per merchant)."""
+    first = issue(session)
+    with session.begin():
+        second = svc.create_key(session, first.merchant_id)
+    set_limit(engine, first.merchant_id, burst=10, refill_per_min=6)
+    assert authenticated(session, second.plaintext).rate_limit == BucketLimit(10, 6)
+
+
+def test_the_override_costs_no_extra_query(session: Session, engine: Engine) -> None:
+    """Auth runs on every request: the override must ride on the key lookup."""
+    key = issue(session)
+    set_limit(engine, key.merchant_id, burst=10, refill_per_min=6)
+    statements: list[str] = []
+
+    def record(conn: object, cursor: object, statement: str, *args: object) -> None:
+        statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        authenticated(session, key.plaintext)
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+    selects = [s for s in statements if s.lstrip().upper().startswith("SELECT")]
+    assert len(selects) == 1, statements
+    assert "merchant_rate_limits" in selects[0]

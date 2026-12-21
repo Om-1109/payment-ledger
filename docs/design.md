@@ -475,8 +475,11 @@ transaction:
   disposable). Defaults: a burst of 20, refilling 10/s (`RATE_LIMIT_*`).
 - **Limits per call** (Week 4 step 6): `take()` accepts a `BucketLimit`
   (burst, refill **per minute**), so a bucket can refill slower than 1/s.
-  Per-merchant overrides are stored in `merchant_rate_limits` (migration
-  0006); reading them on each request: **planned** (step 6.3).
+  A merchant's own limit lives in `merchant_rate_limits` (migration 0006):
+  auth reads it with the key, in the **same query** (a LEFT JOIN; tested:
+  one SELECT per lookup), and the limiter uses it, else the global default.
+  A change applies from the next request whose auth lookup starts after it
+  commits. Setting it: a CLI command, **planned** (step 6.4).
 - **Atomic:** read, refill, take and write run as one Lua script, so parallel
   requests can't spend the same token. Tested: 100 threads against a
   20-token bucket get 20 through; a naive GET-then-SET version let all 100

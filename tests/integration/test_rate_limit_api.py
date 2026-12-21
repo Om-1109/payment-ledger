@@ -17,13 +17,14 @@ import pytest
 import redis
 from fastapi.testclient import TestClient
 from httpx2 import Response
-from sqlalchemy import Engine, func, select
+from sqlalchemy import Engine, delete, func, select
+from sqlalchemy.orm import Session
 
 from ledger.api.ratelimit import RateLimiter
 from ledger.config import Settings
 from ledger.main import create_app
-from ledger.models import IdempotencyKey
-from ledger.ratelimit import KEY_PREFIX, MICRO, Decision
+from ledger.models import IdempotencyKey, MerchantRateLimit
+from ledger.ratelimit import KEY_PREFIX, MICRO, BucketLimit, Decision
 from tests.integration.broken_redis import SilentServer, dead_redis_url
 from tests.integration.conftest import Merchant, create_merchant, insert_account
 from tests.integration.test_auth import protected_routes
@@ -194,6 +195,61 @@ def test_one_merchant_running_out_does_not_affect_another(
     assert balance(client, other).status_code == 200
 
 
+# ------------------------------------------------------------------ per-merchant overrides (0006)
+
+
+def set_limit(engine: Engine, merchant: Merchant, burst: int, refill_per_min: int) -> None:
+    with Session(engine) as s, s.begin():
+        s.merge(
+            MerchantRateLimit(merchant_id=merchant.id, burst=burst, refill_per_min=refill_per_min)
+        )
+
+
+def clear_limit(engine: Engine, merchant: Merchant) -> None:
+    with engine.begin() as conn:
+        conn.execute(delete(MerchantRateLimit).where(MerchantRateLimit.merchant_id == merchant.id))
+
+
+def test_an_override_replaces_the_default_for_that_merchant_only(
+    client: TestClient, engine: Engine, merchant: Merchant
+) -> None:
+    demo = create_merchant(engine)
+    set_limit(engine, demo, burst=2, refill_per_min=6)  # the demo's rate, a smaller burst
+
+    passed, refused = drain(client, demo)
+    assert passed == 2  # its own burst, not the default 3
+    assert refused.status_code == 429
+    assert refused.json()["error"]["code"] == "rate_limited"
+    # 6/min: the next token is up to 10 s away (the default would say 1).
+    assert refused.headers["Retry-After"] == "10"
+
+    # The other merchant still has the default burst (3; 1/s refills ~0 here).
+    passed, refused = drain(client, merchant)
+    assert BURST <= passed <= BURST + 1
+    assert refused.headers["Retry-After"] == "1"
+
+
+def test_a_looser_override_applies_from_the_next_request(
+    client: TestClient, engine: Engine, merchant: Merchant
+) -> None:
+    drain(client, merchant)  # empty under the default
+    # 100,000 tokens/s: refilled within microseconds. Overrides may be looser.
+    set_limit(engine, merchant, burst=50, refill_per_min=6_000_000)
+    assert balance(client, merchant).status_code == 200
+
+
+def test_removing_the_override_restores_the_default(
+    client: TestClient, engine: Engine, merchant: Merchant
+) -> None:
+    set_limit(engine, merchant, burst=1, refill_per_min=1)  # 1 token a minute
+    _, refused = drain(client, merchant)
+    assert refused.headers["Retry-After"] == "60"
+    clear_limit(engine, merchant)
+    # Default refill (1/s): either a token is already back, or it is at most 1 s away.
+    resp = balance(client, merchant)
+    assert resp.status_code == 200 or resp.headers["Retry-After"] == "1", resp.headers
+
+
 def test_health_and_401s_touch_no_bucket(
     client: TestClient, redis_client: redis.Redis, merchant: Merchant
 ) -> None:
@@ -222,7 +278,7 @@ def test_health_and_401s_touch_no_bucket(
 class RefusingBucket:
     """A bucket that is always empty: wait 1 s."""
 
-    def take(self, name: str, cost: int = 1) -> Decision:
+    def take(self, name: str, cost: int = 1, limit: BucketLimit | None = None) -> Decision:
         return Decision(allowed=False, remaining=0, retry_after_us=MICRO)
 
 
@@ -235,7 +291,7 @@ def test_every_route_except_health_is_rate_limited(database_url: str, engine: En
     """
     merchant = create_merchant(engine)
     with app_client(database_url, rate_limit_enabled=False) as c:
-        c.app.state.rate_limiter = RateLimiter(RefusingBucket())  # type: ignore[arg-type,attr-defined]
+        c.app.state.rate_limiter = RateLimiter(RefusingBucket())  # type: ignore[attr-defined]
         routes = protected_routes(c)
         assert len(routes) == 7, routes
         for method, path in routes:

@@ -43,7 +43,7 @@ def test_every_fail_open_is_counted_even_when_the_log_is_throttled() -> None:
     registry = CollectorRegistry()
     counter = Counter("fail_open", "test", registry=registry)
     limiter = RateLimiter(
-        StubBucket(redis.ConnectionError("down")),  # type: ignore[arg-type]
+        StubBucket(redis.ConnectionError("down")),
         fail_open_counter=counter,
     )
     for _ in range(5):
