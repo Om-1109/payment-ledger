@@ -63,4 +63,19 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # Refuse while any merchant has its own limit: dropping the table would
+    # silently put those merchants (the public demo's published key included)
+    # back on the global default, whose storage growth could fill the demo
+    # database in an estimated day (ADR 0008). Clear them first, deliberately:
+    #   python -m ledger.cli clear-rate-limit --merchant-id <uuid>
+    # Raising here rolls the whole downgrade back (Postgres DDL is transactional).
+    overridden = (
+        op.get_bind().execute(sa.text("SELECT count(*) FROM merchant_rate_limits")).scalar_one()
+    )
+    if overridden:
+        raise RuntimeError(
+            f"refusing to downgrade 0006: {overridden} merchant(s) have their own rate limit "
+            "in merchant_rate_limits; dropping it would put them on the global default. "
+            "Clear them first (python -m ledger.cli clear-rate-limit --merchant-id <uuid>)."
+        )
     op.drop_table("merchant_rate_limits")
