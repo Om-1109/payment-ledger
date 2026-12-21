@@ -130,6 +130,12 @@ URL from First deploy, step 2 (`DATABASE_URL='…'` below):
 4. **Publish** the key and merchant id (README, Week 4 step 7). Tell demo
    users to send a fresh UUID as `Idempotency-Key`: all visitors share one
    merchant, so `test` from two people collides (ADR 0008).
+5. **Give it to the playground:** in the Render dashboard, set
+   `DEMO_API_KEY` on `ledger-api` to the same key (Environment; saving
+   restarts the service). Check: https://<service>.onrender.com/playground
+   runs all five steps; without the key it says "demo not configured".
+   `BASE_URL=https://<service>.onrender.com DEMO_KEY=<key> scripts/demo.sh`
+   checks the same flow from a terminal (exit status 0 = all as expected).
 
 **Change the limit:** run step 2 again with new numbers (looser or
 stricter). `clear-rate-limit --merchant-id <demo merchant_id>` puts it on
@@ -137,8 +143,9 @@ the global default (burst 20, 10/s): **don't** do that for the demo,
 whose storage could fill in an estimated day at the default (ADR 0008).
 
 **Rotate the published key** (abuse, or routine): `create-key --merchant-id
-<demo merchant_id>`, publish the new key, then `revoke-key --key-id <old
-key_id>` (Rotate secrets, above). The limit belongs to the merchant, so the
+<demo merchant_id>`, publish the new key, set it as `DEMO_API_KEY` in the
+dashboard (step 5), then `revoke-key --key-id <old key_id>` (Rotate
+secrets, above). Revoking before step 5 breaks the playground until then. The limit belongs to the merchant, so the
 new key has it already. **Turn the demo off:** revoke its key(s).
 
 **Storage:** at 6/min, someone writing flat out adds an estimated 9.5 MB a

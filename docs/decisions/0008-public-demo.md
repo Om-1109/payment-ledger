@@ -2,8 +2,9 @@
 
 - **Status:** Accepted (2026-12-21). The mechanism is built and tested
   (Week 4 steps 6.1–6.4). Creating the demo merchant on the live database
-  is the operator's job ([runbook](../runbook.md#demo-merchant)); publishing
-  its key in the README is **planned** (step 7).
+  is the operator's job ([runbook](../runbook.md#demo-merchant)); its key
+  is published in the README (1.0.0). Amended for 1.1.0: the browser
+  playground uses the same key ([below](#amendment-110-the-browser-playground)).
 - **Date:** 2026-12-21
 
 ## Context
@@ -100,3 +101,65 @@
 - **A daily quota** (e.g. 1,000 writes/day) on top of the bucket: a hard
   storage bound, but a second mechanism and new state. Not needed while
   6/min already bounds growth to an estimated 9.5–14 MB/day.
+
+## Amendment (1.1.0): the browser playground
+
+**Context.** A non-engineer (a recruiter) should be able to try the demo
+with no help: no curl, no key, no ids, no paise, no `Idempotency-Key`.
+
+**Decision.**
+
+1. **A page served by the API itself** at `/playground` (plain HTML, one JS
+   and one CSS file in the package, no build step), so it calls `/v1` from
+   the same origin: no CORS. `GET /` redirects there (`307`); it links to
+   `/docs`, which now opens with a "Start here" guide.
+2. **It is a client, not a demo mode.** It calls the ordinary API with the
+   published key, exactly like the README's curl. No API code path knows
+   about it. The key reaches the page from the `DEMO_API_KEY` setting (an
+   env var, `sync: false` in `render.yaml`), rendered into a `<meta>` tag;
+   unset, the page says "demo not configured" and calls nothing. The README
+   stays the only copy in the repo.
+3. **One full run is 9 rate-limited requests** (customer, authorize,
+   capture, refund, ledger; then replay, over-refund, capture again,
+   ledger), inside the burst of 10. `/health`, used to wake the server, is
+   not limited.
+4. **Retries reuse the Idempotency-Key.** The page keeps one key per step
+   (a fresh `crypto.randomUUID()`) until "Start over"; `scripts/demo.sh`
+   keeps one per request. Both retry a `429` (after `Retry-After`) and a
+   request that got no answer with the same key, so a lost answer gets
+   replayed instead of the work being done twice.
+5. **The customer's balance is worked out on the page** from the payment's
+   entries (the customer is brand new, so those are all of its entries).
+   `GET /v1/accounts/{id}/balance` only answers for the merchant's own
+   account, and opening it to customers would let any key read any
+   customer's balance.
+
+**Consequences and risks.**
+
+- **The key is now in a page and in `/docs`, as well as the README.** It
+  was already public, so exposure doesn't change. Rotating it adds one
+  step: set the new key as `DEMO_API_KEY` in the Render dashboard
+  ([runbook](../runbook.md#demo-merchant)). The page is sent with
+  `Cache-Control: no-store`, so browsers don't keep an old key.
+- **Storage stays bounded by the same limit.** The page sends the same
+  requests a curl user would, through the same 10 + 6/min bucket, so the
+  estimate above (9.5–14 MB/day flat out) doesn't change.
+- **Two visitors at once share the bucket.** The second may see "Busy,
+  retry in N s"; that is the shared-bucket risk above, now with a friendly
+  message instead of a raw `429`.
+- **The page's own security:** a strict Content-Security-Policy
+  (`script-src 'self'`, `connect-src 'self'`, no inline script or style),
+  server text inserted with `textContent` only, and the key HTML-escaped.
+  Tests check the headers and the escaping. The page's behaviour in a
+  browser is checked by hand (no JS test runner, by design: no build step);
+  `scripts/demo.sh` runs the same requests in CI against a real server.
+
+**Alternatives considered.**
+
+- **A separate static site** (e.g. GitHub Pages): needs CORS on the API and
+  a second deploy. Rejected.
+- **The key hard-coded in the HTML:** simpler, but a second copy in the repo
+  to keep in sync with the README on every rotation. Rejected.
+- **A server-side endpoint that adds the key for the browser:** hides the
+  key, but is an unauthenticated write path with the same power as the
+  public key, and more code. No gain while the key is public anyway. Rejected.

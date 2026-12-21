@@ -1,5 +1,13 @@
 # payment-ledger
 
+**[Try it in your browser](https://ledger-api-rbvq.onrender.com/playground)**: a
+guided demo with big buttons. Create a customer, take a payment, refund part
+of it, see the ledger, then try to break it. Nothing to install, no key to type.
+
+<!-- DEMO GIF: record the playground (about 20 s), save it as docs/demo.gif,
+     then replace this comment with:
+     ![The playground: authorize, capture, refund, ledger](docs/demo.gif) -->
+
 A REST API for merchants to authorise, capture, refund and void card-style
 payments, designed so it can never double-charge a customer or lose money,
 and proving it with tests. Every money movement is recorded as double-entry
@@ -9,11 +17,28 @@ stored; and the ledger is append-only. Built with Python 3.12, FastAPI,
 PostgreSQL 16 and SQLAlchemy 2, and tested against real Postgres via
 Testcontainers (586 tests; CI runs ruff, mypy --strict and all of them).
 
-**Live demo:** https://ledger-api-rbvq.onrender.com (free tier, Singapore;
-interactive docs at [`/docs`](https://ledger-api-rbvq.onrender.com/docs)).
-No real money: amounts are test paise.
+**Live demo:** https://ledger-api-rbvq.onrender.com (free tier, Singapore).
+The bare URL opens the [playground](https://ledger-api-rbvq.onrender.com/playground);
+the interactive API docs, with a "Start here" guide and pre-filled examples,
+are at [`/docs`](https://ledger-api-rbvq.onrender.com/docs). No real money:
+amounts are test paise.
 
 ## Try the live demo
+
+Three ways, from least to most typing:
+
+1. **In the browser:** [`/playground`](https://ledger-api-rbvq.onrender.com/playground).
+   One full run, "try to break it" included, is 9 requests.
+2. **From a terminal:** [`scripts/demo.sh`](scripts/demo.sh) runs the same
+   flow and checks every answer (exit status 0 only if all were as expected).
+   It needs bash and curl, and uses jq if you have it.
+   ```bash
+   BASE_URL=https://ledger-api-rbvq.onrender.com DEMO_KEY=<the key below> scripts/demo.sh
+   ```
+   On a `429` it waits `Retry-After`; if a request gets no answer (a dropped
+   connection) it retries a few times. Both retries reuse the **same**
+   `Idempotency-Key`, so a retry can never charge or refund twice.
+3. **By hand with `curl`:** below.
 
 One demo merchant with a **published key**, so you can try it with `curl`
 right away. Its rate limit is strict on purpose: **10 requests, then one
@@ -136,6 +161,11 @@ curl -s localhost:8000/v1/payments/$P -H "$AUTH" | python3 -m json.tool  # payme
 curl -s localhost:8000/v1/accounts/$M/balance -H "$AUTH"  # 30000: got Rs 500, refunded Rs 200
 ```
 
+Or run the whole flow and its checks: `BASE_URL=http://localhost:8000 DEMO_KEY=$KEY scripts/demo.sh`.
+For the playground at http://localhost:8000/playground, put a key in `.env` as
+`DEMO_API_KEY=...` and restart `make run` (without one, the page says "demo
+not configured").
+
 ## Run the full stack in containers
 
 The same image runs locally and on the deploy (`Dockerfile`: multi-stage uv
@@ -173,6 +203,8 @@ Run `make` with no arguments to list every target.
 
 | Method | Path | What it does |
 | --- | --- | --- |
+| `GET` | `/` | Redirects (`307`) to `/playground` |
+| `GET` | `/playground` | The guided browser demo (HTML; uses `DEMO_API_KEY`) |
 | `GET` | `/health` | `200` if the database is reachable, else `503` |
 | `POST` | `/v1/accounts` | Create a customer account (INR only) |
 | `GET` | `/v1/accounts/{id}/balance` | Your own merchant balance in paise, computed from ledger entries |
@@ -205,7 +237,8 @@ Run `make` with no arguments to list every target.
   [ADR 0005](docs/decisions/0005-rate-limiting.md).
 - Errors always look like `{"error": {"code": "...", "message": "..."}}`. The
   codes are listed in [design.md §7](docs/design.md#7-request-lifecycle-transactions-and-errors).
-- Interactive docs: http://localhost:8000/docs (live: https://ledger-api-rbvq.onrender.com/docs)
+- Interactive docs: http://localhost:8000/docs (live: https://ledger-api-rbvq.onrender.com/docs).
+  `/`, `/playground`, `/health` and the docs need no key and aren't rate limited.
 
 ## What the tests prove
 
@@ -263,7 +296,7 @@ Deploy:
 - [ADR 0005](docs/decisions/0005-rate-limiting.md): per-merchant rate limiting in Redis, failing open
 - [ADR 0006](docs/decisions/0006-prometheus-metrics.md): Prometheus metrics with our own middleware; `/metrics` outside auth and the rate limit
 - [ADR 0007](docs/decisions/0007-hosting.md): hosting at $0: Render Free + Neon Free, in Singapore
-- [ADR 0008](docs/decisions/0008-public-demo.md): a public demo key with its own strict rate limit
+- [ADR 0008](docs/decisions/0008-public-demo.md): a public demo key with its own strict rate limit, and the playground that uses it
 - [Benchmarks](docs/benchmarks.md): local load test and the live smoke run, with raw files
 - [Runbook](docs/runbook.md): deploy, roll back, rotate secrets, the demo merchant, when things break
 
