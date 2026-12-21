@@ -1,6 +1,6 @@
 # Keep the build context small and free of secrets: nothing here can end up
 # in an image layer. The image needs only pyproject.toml, uv.lock, README.md,
-# LICENSE, src/, alembic/ and alembic.ini.
+# LICENSE, src/, alembic/, alembic.ini and bin/.
 .env
 .env.*
 !.env.example

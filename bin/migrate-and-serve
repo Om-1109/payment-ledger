@@ -1,0 +1,14 @@
+#!/bin/sh
+# The deploy's start command (render.yaml `dockerCommand`): migrate, then serve.
+# Render Free has no pre-deploy step, so migrations run here. Locally, compose
+# runs them in its one-shot `migrate` service instead and the API uses `serve`.
+#
+# A script, not an inline `sh -c "a && b"`: Render doesn't document how it
+# splits dockerCommand, and it passed our quoted string to sh as one word
+# (exit 127, "not found"). A single absolute path is the same under any
+# splitting.
+set -eu
+# set -e: a failed migration exits non-zero here, before uvicorn starts, so a
+# new version never passes /health on a half-migrated database.
+alembic upgrade head
+exec "$(dirname "$0")/serve"

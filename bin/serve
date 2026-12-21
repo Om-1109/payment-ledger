@@ -1,0 +1,8 @@
+#!/bin/sh
+# Start the API: the image's CMD (local compose and the deploy).
+# One worker: metrics live in process memory (ADR 0006, Week 4 D2).
+# Listens on $PORT if the platform sets one (Render sets 10000), else 8000.
+# `exec` replaces this shell, so uvicorn is PID 1, gets the platform's SIGTERM
+# and shuts down cleanly (finishing in-flight requests).
+set -eu
+exec uvicorn ledger.main:create_app --factory --host 0.0.0.0 --port "${PORT:-8000}"

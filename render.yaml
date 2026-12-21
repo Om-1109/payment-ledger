@@ -17,8 +17,10 @@ services:
     # Migrations before the server starts: the pre-deploy command is for paid
     # services only. A failed migration exits the container, so the new
     # version never passes /health and never gets traffic. One instance, so
-    # no two migrators race. Same uvicorn flags as the image's CMD (1 worker).
-    dockerCommand: /bin/sh -c "alembic upgrade head && exec uvicorn ledger.main:create_app --factory --host 0.0.0.0 --port ${PORT:-10000}"
+    # no two migrators race. One absolute path, no quotes or shell syntax:
+    # Render doesn't document how it splits this field, and an inline
+    # `/bin/sh -c "a && b"` reached sh as one quoted word (exit 127).
+    dockerCommand: /app/bin/migrate-and-serve
     envVars:
       - key: ENVIRONMENT
         value: production # refuses to start without METRICS_TOKEN
