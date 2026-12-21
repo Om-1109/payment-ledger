@@ -48,7 +48,11 @@ class Reply:
 
 @contextmanager
 def serve(
-    database_url: str, *, pool_size: int, payment_lock_timeout_ms: int = 30_000
+    database_url: str,
+    *,
+    pool_size: int,
+    payment_lock_timeout_ms: int = 30_000,
+    rate_limit: tuple[str, int, int] | None = None,
 ) -> Iterator[str]:
     """Run the app under uvicorn on a pre-bound socket (no port race); yield its URL.
 
@@ -58,19 +62,31 @@ def serve(
     requests queued on one payment row can take longer than 2 s in total on a
     slow runner, and the tests that use the default are about who wins a race,
     not about timeouts. The concurrent property test passes the real 2 s.
+
+    ``rate_limit``: ``(redis_url, burst, refill_per_s)`` turns the limiter on
+    (off by default: most tests here fire hundreds of requests per merchant).
     """
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     sock.bind(("127.0.0.1", 0))
     port = sock.getsockname()[1]
 
-    # Rate limiting off: these tests fire hundreds of requests per merchant.
+    limits = (
+        {"rate_limit_enabled": False}
+        if rate_limit is None
+        else {
+            "rate_limit_enabled": True,
+            "redis_url": rate_limit[0],
+            "rate_limit_burst": rate_limit[1],
+            "rate_limit_refill_per_s": rate_limit[2],
+        }
+    )
     settings = Settings(
         database_url=database_url,
         db_pool_size=pool_size,
         db_max_overflow=0,
         payment_lock_timeout_ms=payment_lock_timeout_ms,
-        rate_limit_enabled=False,
+        **limits,
     )
     config = uvicorn.Config(
         create_app(settings),
