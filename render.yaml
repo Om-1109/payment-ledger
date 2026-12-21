@@ -25,7 +25,8 @@ services:
       - key: ENVIRONMENT
         value: production # refuses to start without METRICS_TOKEN
       # Neon's DIRECT endpoint (host without "-pooler"), in the app's form:
-      # postgresql+psycopg://USER:PASSWORD@HOST/DB?sslmode=verify-full&sslrootcert=system
+      # postgresql+psycopg://USER:PASSWORD@HOST/DB?sslmode=verify-full&sslrootcert=/etc/ssl/certs/ca-certificates.crt
+      # (an explicit CA file: sslrootcert=system finds no CAs with psycopg-binary)
       - key: DATABASE_URL
         sync: false # prompted for in the dashboard, never stored in this file
       # /metrics needs "Authorization: Bearer <token>". At least 16 characters:

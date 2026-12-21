@@ -22,7 +22,13 @@ Render dashboard (`DATABASE_URL`, `METRICS_TOKEN`) and your password manager
    **Postgres 16**. Copy the **direct** connection string (host without
    `-pooler`; Neon wants migrations on a direct connection) and turn it into
    the app's form:
-   `postgresql+psycopg://USER:PASSWORD@HOST/DB?sslmode=verify-full&sslrootcert=system`
+   `postgresql+psycopg://USER:PASSWORD@HOST/DB?sslmode=verify-full&sslrootcert=/etc/ssl/certs/ca-certificates.crt`
+   `verify-full` checks Neon's certificate and host name against the public CAs
+   in that file (Debian's `ca-certificates`, in the image and on WSL/Ubuntu; on
+   macOS use `/etc/ssl/cert.pem`). Don't use `sslrootcert=system`: the OpenSSL
+   bundled with psycopg-binary looks for "system" CAs in a directory that
+   doesn't exist on Debian, so every connection fails with `certificate verify
+   failed`. Use the same URL from your laptop for the CLI steps below.
 3. Generate a metrics token on your machine:
    `python -c "import secrets; print(secrets.token_urlsafe(32))"`
 4. **Render:** sign up with GitHub (no card). New → Blueprint → pick the repo.
@@ -103,6 +109,8 @@ Start with: `curl -s -o /dev/null -w '%{http_code} %{time_total}s\n' https://<se
 | Rate limit not applied; log line `Redis unavailable, rate limit not applied (…)` (at most one per interval, with a count of suppressed ones) | `ledger-kv` restarting / under maintenance (free plan) | It fails **open** by design (ADR 0005): requests still succeed. Check `ledger-kv` status in Render. If it lasts, the demo is unprotected: consider pausing `ledger-api`. |
 | `ledger_rate_limit_fail_open_total` keeps rising | same | same |
 | **409** `concurrency_conflict` | two requests on the same payment; the lock wait (2 s) ran out | client retries; frequent ones mean a hot payment |
+| Deploy log: `SSL error: certificate verify failed` (Alembic exits) | `DATABASE_URL` has `sslrootcert=system`, or a CA file without Neon's CA | set `sslrootcert=/etc/ssl/certs/ca-certificates.crt` (First deploy, step 2) |
+| Deploy log: `does not match host name` | the host in `DATABASE_URL` isn't one Neon's certificate lists (typo, or an IP address) | copy the host from Neon's connection string again |
 | Deploy cancelled | migration failed, or `/health` never passed | deploy log: an Alembic traceback means the migration; a settings error (`requires METRICS_TOKEN`, …) means a missing variable |
 | Service shows **Suspended** | free instance hours (750/month) or bandwidth used up, **or** Render's "uncommonly high volume" of service-initiated traffic (our Neon queries count) | Render Billing page. Hours reset monthly. For a traffic suspension, Render's documented fix is moving to a paid plan (not $0): stop the demo instead. |
 
