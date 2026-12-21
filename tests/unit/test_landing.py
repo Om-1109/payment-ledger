@@ -34,6 +34,13 @@ def test_the_bare_url_redirects_to_the_docs(client: TestClient) -> None:
     assert resp.headers["location"] == "/docs"
 
 
+def test_head_on_the_bare_url_redirects_too(client: TestClient) -> None:
+    """Uptime monitors and link checkers send HEAD (it was a 405)."""
+    resp = client.head("/", follow_redirects=False)
+    assert resp.status_code == 307
+    assert resp.headers["location"] == "/docs"
+
+
 def test_following_it_shows_the_interactive_docs(client: TestClient) -> None:
     resp = client.get("/")
     assert resp.status_code == 200

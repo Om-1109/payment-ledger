@@ -1,6 +1,9 @@
 """Public routes outside /v1: the landing redirect and the health check.
 
-No auth and no rate limit (they are not on a /v1 router).
+No auth and no rate limit (they are not on a /v1 router). Both also answer
+HEAD, which uptime monitors and link checkers send: FastAPI doesn't add it to
+a GET route by itself, so it would be a 405. The HEAD routes stay out of the
+OpenAPI schema; the server sends the headers without the body.
 """
 
 from typing import Annotated
@@ -18,6 +21,7 @@ router = APIRouter(tags=["health"])
 
 
 @router.get("/", include_in_schema=False)
+@router.head("/", include_in_schema=False)
 def root() -> RedirectResponse:
     """The bare URL (the README's live-demo link) lands on the interactive docs
     instead of a 404. 307, not 301: a permanent redirect is cached by
@@ -28,6 +32,7 @@ def root() -> RedirectResponse:
 
 
 @router.get("/health", response_model=HealthOut)
+@router.head("/health", include_in_schema=False)
 def health(response: Response, session: Annotated[Session, Depends(get_session)]) -> HealthOut:
     try:
         session.execute(text("SELECT 1"))
