@@ -31,9 +31,13 @@
    ordinary data.
 2. **Its own rate limit: burst 10, refill 6 per minute** (one request every
    10 s, sustained), stored in `merchant_rate_limits` (migration 0006) and
-   set with `ledger.cli set-rate-limit`. Worst case, someone writing flat
-   out: 6 × 60 × 24 = 8,640 writes a day ≈ **9.5 MB/day ≈ 105 days to
-   1 GB**, so the weekly check sees it months ahead.
+   set with `ledger.cli set-rate-limit`. Someone writing flat out sends
+   6 × 60 × 24 = 8,640 writes a day. **Estimates**, not measurements: at
+   the benchmark's ~1.1 KB per write (idempotency keys of ~25 characters)
+   that is **≈ 9.5 MB/day, ~105 days to 1 GB**; with the longest keys
+   allowed (255 characters, stored in the row and again in its unique
+   index, ~0.5 KB more per write) **≈ 14 MB/day, ~70 days**. Either way
+   the weekly check sees it months ahead.
 3. **Refill counted per minute.** The bucket stores tokens in units of
    1/60,000,000 token, so any whole number per minute is exact (step 6.2);
    per second could not go below 1/s.
@@ -65,7 +69,11 @@
 - **Fail open.** If Render Key Value is down, the limiter lets everything
   through (ADR 0005), the demo merchant included. Free Key Value can restart
   "at any time"; the runbook says to watch `ledger_rate_limit_fail_open_total`
-  and pause the service if an outage lasts.
+  and pause the service if an outage lasts. Magnitude (estimated, not
+  measured on Render): at the local benchmark's ~100 requests/s, an abuser
+  during an outage could fill Neon's 1 GB in about 2.5 hours; the 0.1-CPU
+  instance is slower, so hours to about a day. Failing closed for merchants
+  with their own limit is planned for v1.1.
 - **Unauthenticated requests are not limited.** The limiter needs a
   merchant, so it runs after auth; requests with no key or an unknown key
   (401, one indexed lookup each) are not counted. This predates the demo
@@ -86,9 +94,9 @@
 - **A key per visitor** (a sign-up endpoint): isolates visitors, but adds
   an unauthenticated write path, which is a bigger abuse surface than one
   limited key. Rejected for now.
-- **Keep per-second refill, rely on monitoring:** no Lua change, but a
-  10-day worst case. Rejected: the limit that matters here was the one the
-  old unit couldn't express.
+- **Keep per-second refill, rely on monitoring:** no Lua change, but an
+  estimated 10 days to full. Rejected: the limit that matters here was the
+  one the old unit couldn't express.
 - **A daily quota** (e.g. 1,000 writes/day) on top of the bucket: a hard
   storage bound, but a second mechanism and new state. Not needed while
-  6/min already bounds growth to ~9.5 MB/day.
+  6/min already bounds growth to an estimated 9.5–14 MB/day.

@@ -7,7 +7,7 @@ ledger entries that the **database itself** forces to sum to zero; amounts are
 integer paise (never floats); balances are derived from the ledger, never
 stored; and the ledger is append-only. Built with Python 3.12, FastAPI,
 PostgreSQL 16 and SQLAlchemy 2, and tested against real Postgres via
-Testcontainers (580 tests; CI runs ruff, mypy --strict and all of them).
+Testcontainers (586 tests; CI runs ruff, mypy --strict and all of them).
 
 **Live demo:** https://ledger-api-rbvq.onrender.com (free tier, Singapore;
 interactive docs at [`/docs`](https://ledger-api-rbvq.onrender.com/docs)).
@@ -233,8 +233,10 @@ Property tests ([Hypothesis](https://hypothesis.readthedocs.io/), real API, real
 
 Auth, rate limit and lock timeout:
 
-- Every route except `/health` refuses a request without a valid key (`401`)
-  and is rate limited (`429`): checked by walking the OpenAPI schema.
+- Every `/v1` route refuses a request without a valid key (`401`) and is
+  rate limited (`429`): checked by walking the OpenAPI schema. The public
+  routes (`/`, `/health`, `/docs`, `/openapi.json`, `/redoc`) need no key
+  and aren't limited; `/metrics` needs `METRICS_TOKEN` in production.
 - A `401`, a `429` and a lock-timeout `409` never use up an `Idempotency-Key`:
   the same key works afterwards.
 - With Redis down (refused or hung), requests still succeed, with one

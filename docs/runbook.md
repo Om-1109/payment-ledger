@@ -134,15 +134,16 @@ URL from First deploy, step 2 (`DATABASE_URL='…'` below):
 **Change the limit:** run step 2 again with new numbers (looser or
 stricter). `clear-rate-limit --merchant-id <demo merchant_id>` puts it on
 the global default (burst 20, 10/s): **don't** do that for the demo,
-whose storage worst case at the default is about a day (ADR 0008).
+whose storage could fill in an estimated day at the default (ADR 0008).
 
 **Rotate the published key** (abuse, or routine): `create-key --merchant-id
 <demo merchant_id>`, publish the new key, then `revoke-key --key-id <old
 key_id>` (Rotate secrets, above). The limit belongs to the merchant, so the
 new key has it already. **Turn the demo off:** revoke its key(s).
 
-**Storage:** at 6/min, someone writing flat out adds about 9.5 MB a day
-(an estimate from the local benchmark's 2.3 KB per payment). Neon → usage
+**Storage:** at 6/min, someone writing flat out adds an estimated 9.5 MB a
+day (the local benchmark's ~1.1 KB per write), up to ~14 MB a day with the
+longest idempotency keys (255 characters): 70–105 days to 1 GB (ADR 0008). Neon → usage
 shows the size; a jump of tens of MB in a week means the demo is being
 hammered: tighten the limit or rotate the key. The ledger can't be emptied:
 a full database means Start over.
@@ -182,7 +183,7 @@ odd.
 
 - Render → Billing: free instance hours, bandwidth, build minutes.
 - Neon → usage: CU-hours and storage (1 GB). The ledger only grows; the
-  demo key's worst case is ~9.5 MB/day (Demo merchant, above).
+  demo key's estimated maximum is 9.5–14 MB/day (Demo merchant, above).
 - `check-invariants` (above).
 
 ## Start over

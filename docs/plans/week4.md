@@ -44,8 +44,9 @@
 - **D6 Demo rate limit (approved 2026-12-21, ADR 0008).** (A) The token
   bucket refills in tokens **per minute** (exact integer units), so a limit
   can be slower than 1/s. (B) The demo merchant gets **burst 10, 6 per
-  minute**: worst case ~9.5 MB/day of Neon storage (measured 2.3 KB per
-  payment locally), ~105 days to 1 GB. (C) Per-merchant overrides may be
+  minute**: an estimated 9.5–14 MB/day of Neon storage at most (from the
+  measured 2.3 KB per payment locally; the upper figure with 255-character
+  idempotency keys), 70–105 days to 1 GB. (C) Per-merchant overrides may be
   **looser or stricter** than the default; operator-only, via the CLI.
 
 ## Steps
