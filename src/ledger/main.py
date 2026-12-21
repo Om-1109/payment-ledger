@@ -8,6 +8,7 @@ pointed at their own Postgres container.
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from importlib.metadata import version
 
 from fastapi import FastAPI
 
@@ -60,7 +61,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 redis_client.close()
             engine.dispose()  # close pooled connections on shutdown
 
-    app = FastAPI(title="payment-ledger", version="0.1.0", lifespan=lifespan)
+    # The version comes from pyproject.toml via the installed package, so
+    # /openapi.json and /docs can never disagree with the release.
+    app = FastAPI(title="payment-ledger", version=version("payment-ledger"), lifespan=lifespan)
     app.state.metrics = app_metrics
     app.add_middleware(MetricsMiddleware, metrics=app_metrics)
     install_error_handlers(app)

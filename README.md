@@ -7,7 +7,7 @@ ledger entries that the **database itself** forces to sum to zero; amounts are
 integer paise (never floats); balances are derived from the ledger, never
 stored; and the ledger is append-only. Built with Python 3.12, FastAPI,
 PostgreSQL 16 and SQLAlchemy 2, and tested against real Postgres via
-Testcontainers (574 tests; CI runs ruff, mypy --strict and all of them).
+Testcontainers (580 tests; CI runs ruff, mypy --strict and all of them).
 
 **Live demo:** https://ledger-api-rbvq.onrender.com (free tier, Singapore;
 interactive docs at [`/docs`](https://ledger-api-rbvq.onrender.com/docs)).

@@ -1,6 +1,6 @@
 [project]
 name = "payment-ledger"
-version = "0.1.0"
+version = "1.0.0"
 description = "A double-entry payments API that never double-charges."
 authors = [
     { name = "Om Tekriwal", email = "omtekriwal90@gmail.com" }

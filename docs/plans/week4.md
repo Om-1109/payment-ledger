@@ -1,11 +1,11 @@
 # Week 4 plan: metrics, load test, deploy, public demo, v1.0.0
 
-- **Status:** steps 0–6 done. Live at https://ledger-api-rbvq.onrender.com
-  since 2026-12-21; the demo merchant exists with its own limit (burst 10,
-  6/min; live check 2026-12-21: 10 x 200, then 429). Step 7 (README v1)
-  written; the user fills in the demo key and merchant id
-  (`tests/unit/test_readme.py` fails until they do). Next: step 8 (release
-  1.0.0).
+- **Status:** steps 0–7 done. Live at https://ledger-api-rbvq.onrender.com
+  (the bare URL redirects to `/docs` since the fix before the release); demo
+  merchant limited to burst 10, 6/min (live check: 10 x 200, then 429).
+  Step 8: version 1.0.0 (one source: pyproject.toml), release notes in
+  `docs/releases/v1.0.0.md`; the annotated tag `v1.0.0` is made on the
+  release commit, and the user pushes it.
 - **Updated:** 2026-12-21
 - **How we work** (CLAUDE.md): one step at a time. After each step: 3–5 bullets
   on what and why, a command to verify, a Conventional Commit message, then
