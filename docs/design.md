@@ -473,14 +473,24 @@ transaction:
 - `src/ledger/ratelimit.py`: one **token bucket per merchant** in Redis
   (docker-compose, localhost only, persistence off: bucket state is
   disposable). Defaults: a burst of 20, refilling 10/s (`RATE_LIMIT_*`).
+- **Limits per call** (Week 4 step 6): `take()` accepts a `BucketLimit`
+  (burst, refill **per minute**), so a bucket can refill slower than 1/s.
+  Per-merchant overrides are stored in `merchant_rate_limits` (migration
+  0006); reading them on each request: **planned** (step 6.3).
 - **Atomic:** read, refill, take and write run as one Lua script, so parallel
   requests can't spend the same token. Tested: 100 threads against a
   20-token bucket get 20 through; a naive GET-then-SET version let all 100
   through (demo, not committed).
 - **One clock:** the script uses Redis `TIME`, never the app servers' clocks,
   so servers with slightly different clocks still agree on refills.
-- **Exact:** integer micro-tokens and microseconds, formatted with `%.0f`
-  (Lua's default number formatting would round a 16-digit timestamp).
+- **Exact:** integer microseconds, and tokens in integer units of
+  1/60,000,000 token, so a rate of R per minute adds exactly R units per
+  microsecond (no fractions, e.g. 6/min). The largest bucket, 6.0e12 units,
+  stays far below 2^53, where Lua's doubles stop being exact. Formatted with
+  `%.0f` (Lua's default would round a 16-digit timestamp). Tested: the stored
+  tokens grow by exactly rate x elapsed between calls; with micro-tokens and
+  a fractional rate that test fails. Keys use the prefix `rl2:` (Week 3's
+  micro-token buckets were `rl:`), so versions never share state during a deploy.
 - **Fails fast:** 50 ms connect/command timeout and no client retries
   (redis-py retries 3 times by default). Tested against a server that
   accepts and never answers: one connection, `TimeoutError` in well under a

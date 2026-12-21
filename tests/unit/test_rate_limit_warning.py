@@ -11,7 +11,7 @@ import pytest
 import redis
 
 from ledger.api.ratelimit import RateLimiter, WarningThrottle
-from ledger.ratelimit import Decision
+from ledger.ratelimit import BucketLimit, Decision
 from ledger.services.errors import RateLimited
 
 LOGGER = "ledger.api.ratelimit"
@@ -32,7 +32,7 @@ class StubBucket:
         self.result = result
         self.calls = 0
 
-    def take(self, name: str, cost: int = 1) -> Decision:
+    def take(self, name: str, cost: int = 1, limit: BucketLimit | None = None) -> Decision:
         self.calls += 1
         if isinstance(self.result, Exception):
             raise self.result

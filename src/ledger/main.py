@@ -17,7 +17,7 @@ from ledger.api.ratelimit import RateLimiter
 from ledger.config import Settings, get_settings
 from ledger.db.session import make_engine, make_session_factory
 from ledger.metrics import Metrics, MetricsMiddleware
-from ledger.ratelimit import TokenBucket, make_redis
+from ledger.ratelimit import BucketLimit, TokenBucket, make_redis
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -44,8 +44,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             RateLimiter(
                 TokenBucket(
                     redis_client,
-                    capacity=settings.rate_limit_burst,
-                    refill_per_s=settings.rate_limit_refill_per_s,
+                    BucketLimit.per_second(
+                        settings.rate_limit_burst, settings.rate_limit_refill_per_s
+                    ),
                 ),
                 fail_open_counter=app_metrics.rate_limit_fail_open,
             )

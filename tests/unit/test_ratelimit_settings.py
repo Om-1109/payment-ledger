@@ -1,11 +1,11 @@
 """Rate-limit settings and Decision helpers (pure; no Redis)."""
 
 import pytest
-import redis
 from pydantic import ValidationError
 
 from ledger.config import Settings
-from ledger.ratelimit import Decision, TokenBucket
+from ledger.models.merchant_rate_limit import MAX_BURST, MAX_REFILL_PER_MIN
+from ledger.ratelimit import UNITS_PER_TOKEN, BucketLimit, Decision
 
 ENV_VARS = (
     "REDIS_URL",
@@ -53,7 +53,28 @@ def test_retry_after_s_rounds_up(decision: Decision, seconds: int) -> None:
     assert decision.retry_after_s == seconds
 
 
-@pytest.mark.parametrize(("capacity", "rate"), [(0, 1), (1, 0)])
-def test_bucket_rejects_empty_configs(capacity: int, rate: int) -> None:
+@pytest.mark.parametrize(
+    ("burst", "refill_per_min"),
+    [(0, 1), (1, 0), (-1, 1), (MAX_BURST + 1, 1), (1, MAX_REFILL_PER_MIN + 1)],
+    ids=["no-burst", "no-refill", "negative", "burst-too-big", "refill-too-fast"],
+)
+def test_bucket_limit_rejects_out_of_range_values(burst: int, refill_per_min: int) -> None:
+    """Same bounds as the DB's CHECKs: the Lua arithmetic is exact only within them."""
     with pytest.raises(ValueError):
-        TokenBucket(redis.Redis(), capacity=capacity, refill_per_s=rate)  # never connects
+        BucketLimit(burst, refill_per_min)
+
+
+def test_bucket_limit_accepts_the_bounds() -> None:
+    assert BucketLimit(1, 1) != BucketLimit(MAX_BURST, MAX_REFILL_PER_MIN)
+
+
+def test_global_settings_are_per_second() -> None:
+    assert BucketLimit.per_second(20, 10) == BucketLimit(20, 600)  # D4 defaults
+    # The settings' own upper bounds still make a valid limit.
+    assert BucketLimit.per_second(100_000, 100_000) == BucketLimit(MAX_BURST, MAX_REFILL_PER_MIN)
+
+
+def test_the_largest_bucket_stays_exact_in_lua() -> None:
+    """Lua numbers are doubles: exact for integers up to 2**53. The largest
+    value the script computes is one full bucket plus one rate's worth."""
+    assert MAX_BURST * UNITS_PER_TOKEN + MAX_REFILL_PER_MIN < 2**53

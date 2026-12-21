@@ -19,7 +19,7 @@ import pytest
 import redis
 
 from ledger.config import Settings
-from ledger.ratelimit import MICRO, Decision, TokenBucket, make_redis
+from ledger.ratelimit import MICRO, UNITS_PER_TOKEN, BucketLimit, Decision, TokenBucket, make_redis
 from tests.integration.broken_redis import SilentServer, dead_redis_url
 
 MAX_CALLS = 100_000  # safety stop for drain loops
@@ -60,7 +60,7 @@ def fresh() -> str:
 
 
 def test_a_full_bucket_allows_a_burst_of_capacity_then_refuses(client: redis.Redis) -> None:
-    bucket = TokenBucket(client, capacity=20, refill_per_s=1)
+    bucket = TokenBucket(client, BucketLimit.per_second(20, 1))
     start = now_us(client)
     allowed, refused, _, end = drain(client, bucket, fresh())
 
@@ -74,7 +74,7 @@ def test_a_full_bucket_allows_a_burst_of_capacity_then_refuses(client: redis.Red
 
 def test_tokens_come_back_at_the_refill_rate(client: redis.Redis) -> None:
     capacity, rate = 50, 10
-    bucket = TokenBucket(client, capacity=capacity, refill_per_s=rate)
+    bucket = TokenBucket(client, BucketLimit.per_second(capacity, rate))
     name = fresh()
     # Phase 1: empty the bucket. Its stored timestamp is the time of the
     # refused call, somewhere in [empty_from, empty_to].
@@ -97,21 +97,95 @@ def test_tokens_come_back_at_the_refill_rate(client: redis.Redis) -> None:
 
 
 def test_an_idle_bucket_never_holds_more_than_capacity(client: redis.Redis) -> None:
-    bucket = TokenBucket(client, capacity=3, refill_per_s=100)
+    bucket = TokenBucket(client, BucketLimit.per_second(3, 100))
     name = fresh()
     bucket.take(name)
     time.sleep(0.2)  # worth 20 tokens at 100/s; the bucket must stop at 3
 
     assert bucket.take(name).remaining == 2  # 3 (capped) - 1
     stored = int(client.hget(bucket.key(name), "tokens") or 0)
-    assert stored <= 3 * MICRO
+    assert stored <= 3 * UNITS_PER_TOKEN
 
 
 def test_buckets_are_per_name(client: redis.Redis) -> None:
-    bucket = TokenBucket(client, capacity=2, refill_per_s=1)
+    bucket = TokenBucket(client, BucketLimit.per_second(2, 1))
     a, b = fresh(), fresh()
     drain(client, bucket, a)
     assert bucket.take(b) == Decision(allowed=True, remaining=1, retry_after_us=0)
+
+
+# ------------------------------------------------------------------ per-call limits, per minute
+
+DEMO = BucketLimit(burst=10, refill_per_min=6)  # the public demo merchant (Week 4 D4)
+
+
+def stored_state(r: redis.Redis, bucket: TokenBucket, name: str) -> tuple[int, int]:
+    tokens, ts = r.hmget(bucket.key(name), ["tokens", "ts"])
+    assert tokens is not None and ts is not None
+    return int(tokens), int(ts)
+
+
+def test_a_per_call_limit_replaces_the_default(client: redis.Redis) -> None:
+    bucket = TokenBucket(client, BucketLimit.per_second(20, 10))
+    name = fresh()
+    start = now_us(client)
+    allowed = 0
+    while (decision := bucket.take(name, limit=DEMO)).allowed:
+        allowed += 1
+        assert allowed <= DEMO.burst + 1, "the default burst (20) was used"
+    end = now_us(client)
+
+    # 6/min: one token per 10 s, so nothing refills while draining.
+    assert allowed == DEMO.burst
+    # The next token is 10 s after the bucket's last refill, minus what has
+    # accrued since; Retry-After rounds up to whole seconds.
+    assert 10 * MICRO - (end - start) <= decision.retry_after_us <= 10 * MICRO
+    assert decision.retry_after_s == 10
+
+
+def test_a_per_minute_rate_refills_exactly_with_no_rounding_loss(client: redis.Redis) -> None:
+    """At 6/min a token takes 10 s, so between two calls a fraction of a token
+    accrues. In units it is an exact integer: rate x elapsed microseconds, with
+    nothing dropped to rounding, call after call."""
+    bucket = TokenBucket(client, DEMO)
+    name = fresh()
+    drain(client, bucket, name)
+    tokens, ts = stored_state(client, bucket, name)
+    for _ in range(5):
+        time.sleep(0.02)
+        assert not bucket.take(name).allowed  # still far below one token
+        new_tokens, new_ts = stored_state(client, bucket, name)
+        assert new_tokens == tokens + (new_ts - ts) * DEMO.refill_per_min
+        tokens, ts = new_tokens, new_ts
+
+
+def test_a_lower_burst_caps_what_is_left_at_once(client: redis.Redis) -> None:
+    """A merchant's limit changes between two requests: the bucket keeps its
+    tokens but never more than the new burst."""
+    bucket = TokenBucket(client, BucketLimit.per_second(20, 10))
+    name = fresh()
+    assert bucket.take(name).remaining == 19
+    assert bucket.take(name, limit=BucketLimit(3, 6)).remaining == 2  # min(3, ~19) - 1
+
+
+def test_an_idle_slow_bucket_expires_after_its_own_fill_time(client: redis.Redis) -> None:
+    bucket = TokenBucket(client, BucketLimit.per_second(20, 10))
+    name = fresh()
+    bucket.take(name, limit=DEMO)
+    ttl_ms = client.pttl(bucket.key(name))
+    # 10 tokens at 6/min = 100 s to fill, + 1 s margin; not the default's 2 s.
+    assert 99_000 < ttl_ms <= 101_000
+
+
+def test_buckets_use_their_own_key_prefix(client: redis.Redis) -> None:
+    """Week 3 stored micro-tokens under rl:. The new unit lives under rl2:, so
+    the two versions never read each other's buckets during a deploy."""
+    bucket = TokenBucket(client, DEMO)
+    name = fresh()
+    bucket.take(name)
+    assert bucket.key(name) == f"rl2:{name}"
+    assert client.exists(f"rl2:{name}") == 1
+    assert client.exists(f"rl:{name}") == 0
 
 
 # ------------------------------------------------------------------ housekeeping
@@ -119,7 +193,7 @@ def test_buckets_are_per_name(client: redis.Redis) -> None:
 
 def test_an_idle_bucket_expires(client: redis.Redis) -> None:
     """Expired == full, so the key only needs to live until it would be full."""
-    bucket = TokenBucket(client, capacity=20, refill_per_s=10)
+    bucket = TokenBucket(client, BucketLimit.per_second(20, 10))
     name = fresh()
     bucket.take(name)
     ttl_ms = client.pttl(bucket.key(name))
@@ -128,7 +202,7 @@ def test_an_idle_bucket_expires(client: redis.Redis) -> None:
 
 def test_the_script_is_reloaded_after_redis_forgets_it(client: redis.Redis) -> None:
     """EVALSHA fails with NOSCRIPT after a restart or SCRIPT FLUSH; we resend it."""
-    bucket = TokenBucket(client, capacity=5, refill_per_s=1)
+    bucket = TokenBucket(client, BucketLimit.per_second(5, 1))
     name = fresh()
     assert bucket.take(name).remaining == 4
     client.script_flush()
@@ -137,7 +211,7 @@ def test_the_script_is_reloaded_after_redis_forgets_it(client: redis.Redis) -> N
 
 def test_the_timestamp_is_stored_exactly(client: redis.Redis) -> None:
     """Lua's default number formatting keeps 14 digits; a microsecond time has 16."""
-    bucket = TokenBucket(client, capacity=5, refill_per_s=1)
+    bucket = TokenBucket(client, BucketLimit.per_second(5, 1))
     name = fresh()
     before = now_us(client)
     bucket.take(name)
@@ -155,7 +229,7 @@ def test_parallel_takes_never_overspend_the_bucket(client: redis.Redis) -> None:
     weren't one atomic step, several threads would see the same tokens and
     more than 20 would get through."""
     threads_n = 100
-    bucket = TokenBucket(client, capacity=20, refill_per_s=1)
+    bucket = TokenBucket(client, BucketLimit.per_second(20, 1))
     name = fresh()
     barrier = threading.Barrier(threads_n)
     results: list[bool] = []
@@ -191,7 +265,7 @@ def test_a_hung_redis_fails_fast_and_is_tried_once() -> None:
             redis_url=server.url,
             redis_timeout_ms=50,
         )
-        bucket = TokenBucket(make_redis(settings), capacity=5, refill_per_s=1)
+        bucket = TokenBucket(make_redis(settings), BucketLimit.per_second(5, 1))
 
         started = time.monotonic()
         with pytest.raises(redis.TimeoutError):
@@ -209,7 +283,7 @@ def test_a_hung_redis_fails_fast_and_is_tried_once() -> None:
 
 def test_a_dead_redis_fails_fast() -> None:
     settings = Settings(database_url="unused", redis_url=dead_redis_url())
-    bucket = TokenBucket(make_redis(settings), capacity=5, refill_per_s=1)
+    bucket = TokenBucket(make_redis(settings), BucketLimit.per_second(5, 1))
 
     started = time.monotonic()
     with pytest.raises(redis.ConnectionError):

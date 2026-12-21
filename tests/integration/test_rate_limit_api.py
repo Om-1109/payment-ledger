@@ -23,7 +23,7 @@ from ledger.api.ratelimit import RateLimiter
 from ledger.config import Settings
 from ledger.main import create_app
 from ledger.models import IdempotencyKey
-from ledger.ratelimit import MICRO, Decision
+from ledger.ratelimit import KEY_PREFIX, MICRO, Decision
 from tests.integration.broken_redis import SilentServer, dead_redis_url
 from tests.integration.conftest import Merchant, create_merchant, insert_account
 from tests.integration.test_auth import protected_routes
@@ -194,9 +194,12 @@ def test_one_merchant_running_out_does_not_affect_another(
     assert balance(client, other).status_code == 200
 
 
-def test_health_and_401s_touch_no_bucket(client: TestClient, redis_client: redis.Redis) -> None:
+def test_health_and_401s_touch_no_bucket(
+    client: TestClient, redis_client: redis.Redis, merchant: Merchant
+) -> None:
     """/health isn't limited, and the limit needs a merchant, so it runs after auth."""
-    before = set(redis_client.scan_iter("rl:*"))
+    pattern = f"{KEY_PREFIX}*"
+    before = set(redis_client.scan_iter(pattern))
     for _ in range(5):
         assert client.get("/health").status_code == 200
         assert client.get(f"/v1/payments/{uuid.uuid4()}").status_code == 401
@@ -204,8 +207,13 @@ def test_health_and_401s_touch_no_bucket(client: TestClient, redis_client: redis
             f"/v1/payments/{uuid.uuid4()}", headers={"Authorization": "Bearer sk_" + "d" * 43}
         )
         assert resp.status_code == 401
-    after = set(redis_client.scan_iter("rl:*"))
+    after = set(redis_client.scan_iter(pattern))
     assert after <= before  # nothing new (old buckets may have expired)
+
+    # Control: an authenticated request does create a bucket under this
+    # pattern, so the scan above can see one (it can't silently match nothing).
+    assert balance(client, merchant).status_code == 200
+    assert f"{KEY_PREFIX}{merchant.id}".encode() in set(redis_client.scan_iter(pattern))
 
 
 # ------------------------------------------------------------------ the guard
