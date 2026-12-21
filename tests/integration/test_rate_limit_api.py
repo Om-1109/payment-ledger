@@ -232,7 +232,13 @@ def test_an_override_replaces_the_default_for_that_merchant_only(
 def test_a_looser_override_applies_from_the_next_request(
     client: TestClient, engine: Engine, merchant: Merchant
 ) -> None:
-    drain(client, merchant)  # empty under the default
+    """Proves the change is read, whatever the runner's speed: under the first
+    limit (1 token a minute) nothing comes back for 60 s, so a 200 right after
+    loosening can only come from the new limit, not from refill."""
+    set_limit(engine, merchant, burst=1, refill_per_min=1)
+    passed, refused = drain(client, merchant)
+    assert passed == 1
+    assert refused.headers["Retry-After"] == "60"  # the strict limit is in force
     # 100,000 tokens/s: refilled within microseconds. Overrides may be looser.
     set_limit(engine, merchant, burst=50, refill_per_min=6_000_000)
     assert balance(client, merchant).status_code == 200
