@@ -12,7 +12,7 @@ from importlib.metadata import version
 
 from fastapi import FastAPI
 
-from ledger.api import accounts, health, metrics, payments
+from ledger.api import accounts, health, metrics, payments, playground
 from ledger.api.errors import install_error_handlers
 from ledger.api.ratelimit import RateLimiter
 from ledger.config import Settings, get_settings
@@ -68,6 +68,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(MetricsMiddleware, metrics=app_metrics)
     install_error_handlers(app)
     app.include_router(health.router)
+    app.include_router(playground.make_router(settings))
     app.include_router(metrics.router)
     app.include_router(accounts.router)
     app.include_router(payments.router)

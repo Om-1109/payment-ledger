@@ -54,7 +54,13 @@ class Settings(BaseSettings):
     # dev). Set (the public deploy): it needs "Authorization: Bearer <token>".
     metrics_token: SecretStr | None = Field(default=None, min_length=16)
 
-    @field_validator("metrics_token", mode="before")
+    # The public demo merchant's API key (ADR 0008), handed to the browser
+    # playground at /playground. It is published on purpose; it is still read
+    # from the environment, not the repo, so rotating it is an env change.
+    # Unset or empty: the playground says "demo not configured" and calls nothing.
+    demo_api_key: SecretStr | None = None
+
+    @field_validator("metrics_token", "demo_api_key", mode="before")
     @classmethod
     def _empty_token_means_unset(cls, value: object) -> object:
         # "METRICS_TOKEN=" in a .env must mean "no token", never "the empty
