@@ -12,7 +12,7 @@ from importlib.metadata import version
 
 from fastapi import FastAPI
 
-from ledger.api import accounts, health, metrics, payments, playground
+from ledger.api import accounts, docs, health, metrics, payments, playground
 from ledger.api.errors import install_error_handlers
 from ledger.api.ratelimit import RateLimiter
 from ledger.config import Settings, get_settings
@@ -63,7 +63,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # The version comes from pyproject.toml via the installed package, so
     # /openapi.json and /docs can never disagree with the release.
-    app = FastAPI(title="payment-ledger", version=version("payment-ledger"), lifespan=lifespan)
+    app = FastAPI(
+        title="payment-ledger",
+        version=version("payment-ledger"),
+        description=docs.description(settings),
+        lifespan=lifespan,
+    )
     app.state.metrics = app_metrics
     app.add_middleware(MetricsMiddleware, metrics=app_metrics)
     install_error_handlers(app)

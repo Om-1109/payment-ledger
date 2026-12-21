@@ -8,15 +8,15 @@
   leak them. (Customer and admin access: planned.)
 """
 
-import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, status
 from sqlalchemy.orm import Session
 
 from ledger.api.auth import REQUIRE_MERCHANT, MerchantDep
+from ledger.api.docs import AccountCreateBody, AccountIdPath
 from ledger.api.ratelimit import RATE_LIMIT
-from ledger.api.schemas import AccountCreate, AccountOut, BalanceOut
+from ledger.api.schemas import AccountOut, BalanceOut
 from ledger.db.session import get_session
 from ledger.models import OwnerType
 from ledger.services.accounts import create_account
@@ -32,7 +32,7 @@ SessionDep = Annotated[Session, Depends(get_session)]
 
 
 @router.post("", response_model=AccountOut, status_code=status.HTTP_201_CREATED)
-def post_account(body: AccountCreate, session: SessionDep) -> AccountOut:
+def post_account(body: AccountCreateBody, session: SessionDep) -> AccountOut:
     with session.begin():  # committed here, before the 201 is built
         account = create_account(
             session, owner_type=OwnerType(body.owner_type), currency=body.currency
@@ -41,7 +41,9 @@ def post_account(body: AccountCreate, session: SessionDep) -> AccountOut:
 
 
 @router.get("/{account_id}/balance", response_model=BalanceOut)
-def get_balance(account_id: uuid.UUID, merchant: MerchantDep, session: SessionDep) -> BalanceOut:
+def get_balance(
+    account_id: AccountIdPath, merchant: MerchantDep, session: SessionDep
+) -> BalanceOut:
     if account_id != merchant.merchant_id:
         raise NotFound("account not found")  # not "forbidden": don't confirm it exists
     with session.begin():

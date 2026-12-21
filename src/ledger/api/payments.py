@@ -29,13 +29,19 @@ from fastapi import APIRouter, Depends, Header, Request, Response, status
 from sqlalchemy.orm import Session
 
 from ledger.api.auth import REQUIRE_MERCHANT, MerchantDep
+from ledger.api.docs import (
+    IDEMPOTENCY_KEY_DESCRIPTION,
+    OptionalEmptyBody,
+    OptionalRefundBody,
+    PaymentCreateBody,
+    PaymentIdPath,
+)
 from ledger.api.errors import domain_error_spec, error_body
 from ledger.api.ratelimit import RATE_LIMIT
 from ledger.api.schemas import (
     EmptyBody,
     ErrorOut,
     LedgerEntryOut,
-    PaymentCreate,
     PaymentDetailOut,
     PaymentOut,
     RefundCreate,
@@ -66,7 +72,7 @@ IdempotencyKeyHeader = Annotated[
         alias="Idempotency-Key",
         min_length=1,
         max_length=MAX_KEY_LENGTH,
-        description="Unique per logical request. Retries must reuse it.",
+        description=IDEMPOTENCY_KEY_DESCRIPTION,
     ),
 ]
 
@@ -139,7 +145,7 @@ def _run(
     summary="Authorize a payment (no money moves yet)",
 )
 def create_payment(
-    body: PaymentCreate,
+    body: PaymentCreateBody,
     merchant: MerchantDep,
     idempotency_key: IdempotencyKeyHeader,
     request: Request,
@@ -171,13 +177,13 @@ def create_payment(
     summary="Capture the full authorized amount",
 )
 def capture_payment(
-    payment_id: uuid.UUID,
+    payment_id: PaymentIdPath,
     merchant: MerchantDep,
     idempotency_key: IdempotencyKeyHeader,
     request: Request,
     session: SessionDep,
     settings: SettingsDep,
-    body: EmptyBody | None = None,
+    body: OptionalEmptyBody = None,
 ) -> Response:
     return _run(
         request,
@@ -204,13 +210,13 @@ def capture_payment(
     summary="Refund all (no amount) or part of a captured payment",
 )
 def refund_payment(
-    payment_id: uuid.UUID,
+    payment_id: PaymentIdPath,
     merchant: MerchantDep,
     idempotency_key: IdempotencyKeyHeader,
     request: Request,
     session: SessionDep,
     settings: SettingsDep,
-    body: RefundCreate | None = None,
+    body: OptionalRefundBody = None,
 ) -> Response:
     refund = body or RefundCreate()  # no body == {} == refund everything left
     return _run(
@@ -239,13 +245,13 @@ def refund_payment(
     summary="Cancel an authorization before capture",
 )
 def void_payment(
-    payment_id: uuid.UUID,
+    payment_id: PaymentIdPath,
     merchant: MerchantDep,
     idempotency_key: IdempotencyKeyHeader,
     request: Request,
     session: SessionDep,
     settings: SettingsDep,
-    body: EmptyBody | None = None,
+    body: OptionalEmptyBody = None,
 ) -> Response:
     return _run(
         request,
@@ -272,7 +278,7 @@ def void_payment(
     summary="A payment and its ledger entries",
 )
 def get_payment(
-    payment_id: uuid.UUID,
+    payment_id: PaymentIdPath,
     merchant: MerchantDep,
     session: SessionDep,
 ) -> PaymentDetailOut:
