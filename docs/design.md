@@ -596,10 +596,29 @@ transaction:
 
 ## 12. Open questions and future work
 
-- Per-IP limits in front of auth; `RateLimit-*` headers (ADR 0005).
-- **Week 4:** Prometheus metrics (ADR 0006), a container image, and a local
-  Prometheus + Grafana stack (`make stack`) are done. Planned: k6 load tests,
-  deployment (Grafana/Prometheus stay local-only for now).
-- Retention job for old idempotency keys.
+**Done in Week 4:** Prometheus metrics (ADR 0006); one container image for
+local and deploy; a local Prometheus + Grafana stack (`make stack`); a k6
+benchmark with invariant checks after every run ([benchmarks](benchmarks.md));
+a $0 deploy on Render Free + Neon Free (ADR 0007, [runbook](runbook.md)); a
+public demo merchant with its own rate limit (ADR 0008). Grafana and
+Prometheus stay local-only.
+
+Open, roughly in order of what the live demo would need first:
+
+- **Per-IP limits in front of auth.** Unauthenticated requests (no key or
+  an unknown one) aren't limited: each costs one indexed lookup (ADR 0005,
+  ADR 0008). `RateLimit-*` headers on successful responses.
+- **Shed load instead of queueing** past capacity (e.g. `uvicorn
+  --limit-concurrency`): at 150% of capacity p95 reached 5 s with no
+  rejections ([benchmarks](benchmarks.md), findings).
+- **Profile the ~10 ms of Python CPU per request**, then more workers
+  (Prometheus multiprocess mode, ADR 0006) and measure how far it scales.
+- **Retention job for old idempotency keys:** they hold whole stored
+  responses, and were **59% of the database's bytes** after the local
+  benchmark (78 of 133 MB, 2026-12-21). On the demo the database only grows
+  (ADR 0008); keys past any client's retry window could be deleted (they are
+  not part of the ledger).
+- A key per demo visitor, or a daily write quota, if the shared demo key is
+  abused (ADR 0008, alternatives).
 - Partial capture, fees, holds (ADR 0003, "When to revisit").
 - If balance reads get slow: snapshots (see §6).

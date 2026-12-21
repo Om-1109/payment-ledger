@@ -1,12 +1,5 @@
 # payment-ledger
 
-> 🚧 **Work in progress (Week 3).** Payments, the state machine, idempotency
-> keys and row locking are built and tested against real concurrency.
-> Merchants authenticate with API keys (`Authorization: Bearer sk_...`), and
-> each merchant is rate limited (Redis token bucket). Requests that wait
-> too long for a busy payment get a retryable `409`. See
-> [docs/design.md](docs/design.md) §12.
-
 A REST API for merchants to authorise, capture, refund and void card-style
 payments, designed so it can never double-charge a customer or lose money,
 and proving it with tests. Every money movement is recorded as double-entry
@@ -14,7 +7,88 @@ ledger entries that the **database itself** forces to sum to zero; amounts are
 integer paise (never floats); balances are derived from the ledger, never
 stored; and the ledger is append-only. Built with Python 3.12, FastAPI,
 PostgreSQL 16 and SQLAlchemy 2, and tested against real Postgres via
-Testcontainers.
+Testcontainers (574 tests; CI runs ruff, mypy --strict and all of them).
+
+**Live demo:** https://ledger-api-rbvq.onrender.com (free tier, Singapore;
+interactive docs at [`/docs`](https://ledger-api-rbvq.onrender.com/docs)).
+No real money: amounts are test paise.
+
+## Try the live demo
+
+One demo merchant with a **published key**, so you can try it with `curl`
+right away. Its rate limit is strict on purpose: **10 requests, then one
+every 10 s** (the walkthrough below uses 5; `/health` isn't limited). The free instance sleeps when
+idle: the **first request can take about a minute**.
+
+```bash
+BASE=https://ledger-api-rbvq.onrender.com
+AUTH="Authorization: Bearer sk_6QVQcqTvMPXiDHaq0LsA6tpwYF33Kh_mg2KtWPWrCIE"
+M=2d677b7e-4782-4686-83f4-2bb8d8287f2a
+id()  { python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])'; }
+key() { python3 -c 'import uuid; print(uuid.uuid4())'; }   # a fresh Idempotency-Key
+
+curl -s -w '\n' $BASE/health               # may take ~1 min if the service was asleep
+C=$(curl -s -X POST $BASE/v1/accounts -H "$AUTH" -H 'content-type: application/json' -d '{}' | id)
+
+# Authorize Rs 500.00, capture it, refund Rs 200.00
+P=$(curl -s -X POST $BASE/v1/payments -H "$AUTH" -H 'content-type: application/json' \
+  -H "Idempotency-Key: $(key)" -d "{\"customer_id\":\"$C\",\"amount_paise\":50000}" | id)
+curl -s -w '\n' -X POST $BASE/v1/payments/$P/capture -H "$AUTH" -H "Idempotency-Key: $(key)"
+curl -s -w '\n' -X POST $BASE/v1/payments/$P/refund -H "$AUTH" -H 'content-type: application/json' \
+  -H "Idempotency-Key: $(key)" -d '{"amount_paise":20000}'
+
+curl -s $BASE/v1/payments/$P -H "$AUTH" | python3 -m json.tool   # the payment + its 4 ledger entries
+```
+
+- **Use a fresh UUID as `Idempotency-Key`** (`$(key)` above). Every visitor
+  shares the demo merchant, so a key like `test` may already be taken by
+  someone else: you'd get their stored response, or a `422`.
+- A `429` means the shared bucket is empty: wait the `Retry-After` seconds.
+  Someone else may be using it.
+- Anyone with the key can act on a demo payment **whose id they know**
+  (there is no list endpoint). The merchant balance
+  (`GET $BASE/v1/accounts/$M/balance`) is every visitor's total.
+- Why the demo is built this way, and its risks: [ADR 0008](docs/decisions/0008-public-demo.md).
+
+## Architecture
+
+```mermaid
+flowchart LR
+    client([Client]) -->|HTTPS| api
+    subgraph render["Render Free, Singapore"]
+        api["FastAPI, 1 uvicorn worker<br/>auth → rate limit → handler<br/>one write transaction per request"]
+        kv[("Key Value (Redis protocol)<br/>token bucket per merchant")]
+    end
+    subgraph neon["Neon Free, Singapore"]
+        pg[("PostgreSQL 16<br/>double-entry ledger + triggers<br/>payments, idempotency keys, audit log")]
+    end
+    api -->|"TLS verify-full<br/>key + merchant's limit in 1 query,<br/>then the write transaction"| pg
+    api -->|"one Lua script per request<br/>(fail open if down)"| kv
+```
+
+- Postgres is the source of truth: the ledger's sum-to-zero rule and
+  append-only rule are triggers, so no code path can break them.
+- Redis/Key Value only protects capacity. If it's down, requests are allowed
+  (fail open); correctness never depends on it.
+- Locally, `make stack` adds Prometheus and Grafana (not deployed). Deploy,
+  rollback and incident steps: [runbook](docs/runbook.md).
+
+## Measured numbers
+
+Every number has a raw file behind it in [docs/benchmarks.md](docs/benchmarks.md).
+
+| What | Result | Where |
+|---|---|---|
+| Sustained capacity, one process | **~101 requests/s** (32 payment lives/s) | local, 12-CPU laptop (WSL2), k6 |
+| Latency at 90% of capacity | p50 **12 ms**, p95 **20 ms**, p99 **26 ms** | local |
+| Past capacity | queues, no early rejection: p95 5.0 s at 150% | local |
+| Correctness under load | **0** invariant violations over 60,171 payments; 0 × 5xx | local |
+| Idempotency storms (20, 100, 500 concurrent requests, one key) | **exactly 1 payment** each | local |
+| Live `/health` from the author's laptop (India → Singapore) | p50 **133 ms**, p95 455 ms (one 60 s run) | live, 2026-12-21 |
+| Demo rate limit | 10 × `200`, then `429` | live, checked 2026-12-21 |
+
+The local and live numbers are not comparable: the live ones are mostly
+network time (a ~110 ms floor), on a free 0.1-CPU instance.
 
 ## Run locally
 
@@ -36,6 +110,8 @@ uv run python -m ledger.cli create-merchant
 # api_key:     sk_...      <- store it now; only its sha256 is kept
 uv run python -m ledger.cli create-key --merchant-id <merchant_id>   # another key (rotation)
 uv run python -m ledger.cli revoke-key --key-id <key_id>             # takes effect immediately
+uv run python -m ledger.cli set-rate-limit --merchant-id <merchant_id> --burst 10 --refill-per-min 6
+uv run python -m ledger.cli clear-rate-limit --merchant-id <merchant_id>   # back to the default
 ```
 
 Try it:
@@ -119,7 +195,9 @@ Run `make` with no arguments to list every target.
   `concurrency_conflict` with `Retry-After: 1`. Nothing was done and the
   `Idempotency-Key` is not used up: retry with the same key.
 - **Rate limit** per merchant: a burst of `RATE_LIMIT_BURST` (20) requests,
-  then `RATE_LIMIT_REFILL_PER_S` (10) per second. Every `/v1` request counts,
+  then `RATE_LIMIT_REFILL_PER_S` (10) per second, unless the merchant has
+  its own limit (`set-rate-limit`: burst and refill per minute, looser or
+  stricter; the demo merchant has 10 and 6/min). Every `/v1` request counts,
   GETs and replays included. Over the limit: `429` `rate_limited` with
   `Retry-After` (seconds); a 429 never uses up an `Idempotency-Key`. If Redis
   is down, requests are allowed (fail open) and a warning is logged.
@@ -127,7 +205,7 @@ Run `make` with no arguments to list every target.
   [ADR 0005](docs/decisions/0005-rate-limiting.md).
 - Errors always look like `{"error": {"code": "...", "message": "..."}}`. The
   codes are listed in [design.md §7](docs/design.md#7-request-lifecycle-transactions-and-errors).
-- Interactive docs: http://localhost:8000/docs
+- Interactive docs: http://localhost:8000/docs (live: https://ledger-api-rbvq.onrender.com/docs)
 
 ## What the tests prove
 
@@ -161,6 +239,16 @@ Auth, rate limit and lock timeout:
   the same key works afterwards.
 - With Redis down (refused or hung), requests still succeed, with one
   throttled warning.
+- A merchant's own limit replaces the default for that merchant only, from
+  its next request; the bucket's refill is exact at per-minute rates
+  (tested against Redis 7 and Valkey 8, with bounds from Redis `TIME`).
+
+Deploy:
+
+- `verify-full` TLS to Postgres connects with the right CA file and refuses
+  a wrong CA or host name (`tests/integration/test_postgres_tls.py`).
+- The start scripts migrate before serving, and a failed migration never
+  starts the server (`tests/unit/test_start_scripts.py`).
 
 ## Docs
 
@@ -171,6 +259,11 @@ Auth, rate limit and lock timeout:
 - [ADR 0003](docs/decisions/0003-ledger-postings.md): ledger postings for authorize, capture, refund and void
 - [ADR 0004](docs/decisions/0004-merchant-api-keys.md): merchant API keys, stored as sha256
 - [ADR 0005](docs/decisions/0005-rate-limiting.md): per-merchant rate limiting in Redis, failing open
+- [ADR 0006](docs/decisions/0006-prometheus-metrics.md): Prometheus metrics with our own middleware; `/metrics` outside auth and the rate limit
+- [ADR 0007](docs/decisions/0007-hosting.md): hosting at $0: Render Free + Neon Free, in Singapore
+- [ADR 0008](docs/decisions/0008-public-demo.md): a public demo key with its own strict rate limit
+- [Benchmarks](docs/benchmarks.md): local load test and the live smoke run, with raw files
+- [Runbook](docs/runbook.md): deploy, roll back, rotate secrets, the demo merchant, when things break
 
 ## License
 

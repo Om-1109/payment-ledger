@@ -1,13 +1,11 @@
 # Week 4 plan: metrics, load test, deploy, public demo, v1.0.0
 
-- **Status:** step 5 done: live at https://ledger-api-rbvq.onrender.com
-  since 2026-12-21 (ADR 0007; runbook; first-deploy fixes `bin/migrate-and-serve`
-  and `sslrootcert=<CA file>`; keyless live smoke run in `docs/benchmarks.md`).
-  Step 6 in progress: 6.1–6.4 committed (migration 0006 `merchant_rate_limits`,
-  bucket in tokens per minute with per-call limits, override read with the key,
-  `set-rate-limit` / `clear-rate-limit`). 6.5 = ADR 0008 + runbook "Demo
-  merchant". Next: the user creates the demo merchant on Neon and checks its
-  limit (runbook, Demo merchant 1–3), then step 7 (README, publishing the key).
+- **Status:** steps 0–6 done. Live at https://ledger-api-rbvq.onrender.com
+  since 2026-12-21; the demo merchant exists with its own limit (burst 10,
+  6/min; live check 2026-12-21: 10 x 200, then 429). Step 7 (README v1)
+  written; the user fills in the demo key and merchant id
+  (`tests/unit/test_readme.py` fails until they do). Next: step 8 (release
+  1.0.0).
 - **Updated:** 2026-12-21
 - **How we work** (CLAUDE.md): one step at a time. After each step: 3–5 bullets
   on what and why, a command to verify, a Conventional Commit message, then
