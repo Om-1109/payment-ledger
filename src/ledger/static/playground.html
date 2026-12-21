@@ -4,16 +4,57 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="demo-api-key" content="@@DEMO_API_KEY@@">
-  <title>payment-ledger: try it</title>
+  <title>payment-ledger: try it in your browser</title>
   <link rel="stylesheet" href="/playground/app.css">
   <script src="/playground/app.js" defer></script>
 </head>
 <body>
   <main>
-    <h1>payment-ledger</h1>
-    <p>A payments API that can't charge a customer twice or lose money.</p>
-    <p id="status" role="status">Loading…</p>
-    <noscript><p>This demo needs JavaScript. You can also use the <a href="/docs">API docs</a>.</p></noscript>
+    <header>
+      <h1>payment-ledger</h1>
+      <p class="lead">A payments API built so it can never charge a customer twice or lose
+        money. Press the buttons in order to send real requests to it.</p>
+      <p class="note">No real money: this is a demo shared by every visitor.</p>
+    </header>
+
+    <p id="status" class="status" role="status" aria-live="polite">Loading…</p>
+    <noscript><p class="status">This demo needs JavaScript. You can also use the
+      <a href="/docs">API docs</a>.</p></noscript>
+
+    <ol class="steps" id="steps">
+      <li class="step" data-step="customer">
+        <h2>Create a customer</h2>
+        <p class="what">Opens an account for a new customer, who starts with no money moved.</p>
+        <button type="button" class="go">Create customer</button>
+        <div class="result" aria-live="polite"></div>
+      </li>
+      <li class="step" data-step="authorize">
+        <h2>Authorize Rs 500</h2>
+        <p class="what">Like a card check at a shop: the payment is approved, but no money moves yet.</p>
+        <button type="button" class="go">Authorize Rs 500</button>
+        <div class="result" aria-live="polite"></div>
+      </li>
+      <li class="step" data-step="capture">
+        <h2>Capture</h2>
+        <p class="what">Takes the Rs 500: the money moves from the customer to the merchant.</p>
+        <button type="button" class="go">Capture</button>
+        <div class="result" aria-live="polite"></div>
+      </li>
+      <li class="step" data-step="refund">
+        <h2>Refund Rs 200</h2>
+        <p class="what">Gives Rs 200 back to the customer.</p>
+        <button type="button" class="go">Refund Rs 200</button>
+        <div class="result" aria-live="polite"></div>
+      </li>
+      <li class="step" data-step="ledger">
+        <h2>Show the ledger</h2>
+        <p class="what">Every rupee that moved, as the database recorded it.</p>
+        <button type="button" class="go">Show ledger</button>
+        <div class="result" aria-live="polite"></div>
+      </li>
+    </ol>
+
+    <button type="button" id="restart" class="secondary" hidden>Start over with a new customer</button>
   </main>
 </body>
 </html>
