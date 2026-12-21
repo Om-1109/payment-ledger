@@ -18,6 +18,12 @@ const OVER_REFUND_PAISE = 60000; // Rs 600: more than was ever captured
 const STEP_ORDER = ["customer", "authorize", "capture", "refund", "ledger"];
 const TRIALS = ["replay", "overRefund", "captureAgain", "recheck"];
 
+// Timing. The free server sleeps when idle and takes up to a minute to wake.
+const SLOW_MS = 3000; // after this, say the server is probably waking up
+const TIMEOUT_MS = 90000; // give up on one request after this
+const WAKE_DEADLINE_MS = 120000; // stop retrying /health on page load after this
+const WAKING = "Waking up the free server: this can take up to a minute…";
+
 // What this visitor has created so far. Nothing is stored between visits.
 let state = {};
 
@@ -46,6 +52,33 @@ function setStatus(text) {
   document.getElementById("status").textContent = text;
 }
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// fetch with the two timers every request here needs: a "waking up" message
+// once it is slow, and an abort once it is hopeless (which the caller sees as
+// a network error).
+async function timedFetch(path, options) {
+  const abort = new AbortController();
+  const slow = setTimeout(() => setStatus(WAKING), SLOW_MS);
+  const dead = setTimeout(() => abort.abort(), TIMEOUT_MS);
+  try {
+    return await fetch(path, { ...options, signal: abort.signal, cache: "no-store" });
+  } finally {
+    clearTimeout(slow);
+    clearTimeout(dead);
+  }
+}
+
+// One Idempotency-Key per step, kept until "Start over". If a request times
+// out here after the server committed it, pressing the button again resends
+// the same key, so the server replays its answer instead of doing it twice.
+// A fresh key per click would be exactly the double charge this API prevents.
+function keyFor(name) {
+  state.keys ??= {};
+  state.keys[name] ??= crypto.randomUUID();
+  return state.keys[name];
+}
+
 // ------------------------------------------------------------------ the API
 
 // One request. Returns everything the page shows: the status, the parsed
@@ -62,11 +95,10 @@ async function call(method, path, { body, idempotencyKey } = {}) {
     ...(body !== undefined ? ["", JSON.stringify(body, null, 2)] : []),
   ].join("\n");
 
-  const resp = await fetch(path, {
+  const resp = await timedFetch(path, {
     method,
     headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,
-    cache: "no-store",
   });
   const text = await resp.text();
   let json = null;
@@ -92,7 +124,20 @@ async function call(method, path, { body, idempotencyKey } = {}) {
 function refusal(result) {
   const error = result.json && result.json.error;
   if (error) return `Refused (HTTP ${result.status}, ${error.code}): ${error.message}`;
+  if (result.status >= 500) return `The server had a problem (HTTP ${result.status}). Wait a moment and press the button again.`;
   return `Something went wrong (HTTP ${result.status}).`;
+}
+
+// 429: the demo's shared rate limit is empty. Retry-After is whole seconds.
+function retryAfterSeconds(r) {
+  const n = Number.parseInt(r.headers.get("Retry-After") ?? "", 10);
+  return Number.isFinite(n) && n > 0 ? n : 10;
+}
+
+// A 429 or a 5xx is not an answer to the question asked, so the button can
+// be pressed again (with the same Idempotency-Key, see keyFor).
+function transient(r) {
+  return r.status === 429 || r.status >= 500;
 }
 
 // ------------------------------------------------------------------ the steps
@@ -107,7 +152,7 @@ const STEPS = {
   },
 
   async authorize() {
-    state.authorizeKey = crypto.randomUUID();
+    state.authorizeKey = keyFor("authorize");
     state.authorizeBody = { customer_id: state.customerId, amount_paise: AUTHORIZE_PAISE };
     const r = await call("POST", "/v1/payments", {
       body: state.authorizeBody,
@@ -124,7 +169,7 @@ const STEPS = {
 
   async capture() {
     const r = await call("POST", `/v1/payments/${state.paymentId}/capture`, {
-      idempotencyKey: crypto.randomUUID(),
+      idempotencyKey: keyFor("capture"),
     });
     if (!r.ok) return { r, said: refusal(r) };
     return {
@@ -136,7 +181,7 @@ const STEPS = {
   async refund() {
     const r = await call("POST", `/v1/payments/${state.paymentId}/refund`, {
       body: { amount_paise: REFUND_PAISE },
-      idempotencyKey: crypto.randomUUID(),
+      idempotencyKey: keyFor("refund"),
     });
     if (!r.ok) return { r, said: refusal(r) };
     state.payment = r.json;
@@ -248,6 +293,7 @@ function errorCode(r) {
 }
 
 function unexpected(r) {
+  if (transient(r)) return { r, good: false, said: refusal(r) };
   return { r, good: false, said: `Unexpected result (HTTP ${r.status}). ${refusal(r)}` };
 }
 
@@ -273,7 +319,7 @@ const TRIAL_RUNS = {
   async overRefund() {
     const r = await call("POST", `/v1/payments/${state.paymentId}/refund`, {
       body: { amount_paise: OVER_REFUND_PAISE },
-      idempotencyKey: crypto.randomUUID(),
+      idempotencyKey: keyFor("overRefund"),
     });
     if (r.status !== 422 || errorCode(r) !== "refund_exceeds_available") return unexpected(r);
     const left = state.payment.amount_paise - state.payment.refunded_paise;
@@ -286,7 +332,7 @@ const TRIAL_RUNS = {
 
   async captureAgain() {
     const r = await call("POST", `/v1/payments/${state.paymentId}/capture`, {
-      idempotencyKey: crypto.randomUUID(),
+      idempotencyKey: keyFor("captureAgain"),
     });
     if (r.status !== 409 || errorCode(r) !== "invalid_transition") return unexpected(r);
     return {
@@ -346,19 +392,58 @@ function unlock(next) {
   });
 }
 
-async function runStep(name) {
+// The button's label while the shared rate limit is empty: a countdown,
+// then the original label and the button back on.
+// After "Start over" (a new state object) it only puts the label back.
+async function countdown(button, seconds) {
+  const run = state;
+  const label = button.textContent;
+  for (let left = seconds; left > 0; left -= 1) {
+    button.textContent = `Busy, retry in ${left} s`;
+    await sleep(1000);
+  }
+  button.textContent = label;
+  if (state === run) button.disabled = false;
+}
+
+// Send one step or trial. Returns the outcome, or null if there was no
+// answer or a 429/5xx (the button is then on again, or counting down).
+async function send(name, run) {
   const button = stepNode(name).querySelector(".go");
   button.disabled = true;
   setStatus("Sending…");
   let outcome;
   try {
-    outcome = await STEPS[name]();
+    outcome = await run();
   } catch {
-    setStatus("Couldn't reach the server. Check your connection and press the button again.");
+    setStatus("Couldn't reach the server (no answer). Check your connection and press the button again: it is safe to retry.");
     button.disabled = false;
-    return;
+    return null;
+  }
+  const { r } = outcome;
+  if (r.status === 429) {
+    const seconds = retryAfterSeconds(r);
+    render(name, {
+      r,
+      good: false,
+      said: `Busy: the demo is shared by every visitor and its limit is used up right now. Nothing was done. Retry in ${seconds} s.`,
+    });
+    setStatus(`The shared demo is busy. Retry in ${seconds} s.`);
+    countdown(button, seconds);
+    return null;
   }
   render(name, outcome);
+  if (transient(r)) {
+    setStatus("The server had a problem. Press the button again: it is safe to retry.");
+    button.disabled = false;
+    return null;
+  }
+  return outcome;
+}
+
+async function runStep(name) {
+  const outcome = await send(name, STEPS[name]);
+  if (outcome === null) return;
   if (outcome.r.ok) {
     const next = STEP_ORDER[STEP_ORDER.indexOf(name) + 1] ?? null;
     unlock(next);
@@ -367,26 +452,16 @@ async function runStep(name) {
     document.getElementById("restart").hidden = false;
   } else {
     setStatus("The server refused that request. See the step for why.");
-    button.disabled = false;
+    stepNode(name).querySelector(".go").disabled = false;
   }
 }
 
-// One request per trial: after any answer from the server the button stays
-// off, so a full run always fits the demo's rate limit. Only a network
-// error (no answer) lets it be pressed again.
+// One request per trial: after a real answer the button stays off, so a
+// full run fits the demo's rate limit. No answer, a 429 or a 5xx: it can be
+// pressed again.
 async function runTrial(name) {
-  const button = stepNode(name).querySelector(".go");
-  button.disabled = true;
-  setStatus("Sending…");
-  let outcome;
-  try {
-    outcome = await TRIAL_RUNS[name]();
-  } catch {
-    setStatus("Couldn't reach the server. Check your connection and press the button again.");
-    button.disabled = false;
-    return;
-  }
-  render(name, outcome);
+  const outcome = await send(name, TRIAL_RUNS[name]);
+  if (outcome === null) return;
   stepNode(name).classList.add("done");
   setStatus(outcome.good ? "Done. The result is explained below the button." : "That didn't go as expected: see below the button.");
 }
@@ -406,13 +481,36 @@ function restart() {
   setStatus("Ready. Start with step 1.");
 }
 
-document.addEventListener("DOMContentLoaded", () => {
+function lockAll() {
+  for (const node of document.querySelectorAll(".step")) {
+    node.classList.add("locked");
+    node.querySelector(".go").disabled = true;
+  }
+}
+
+// /health is outside /v1: not rate limited, so waking the server costs the
+// visitor none of the demo's 10 requests. 503 = the app is up but its
+// database isn't yet (the free database sleeps too): keep trying.
+async function wake() {
+  const deadline = Date.now() + WAKE_DEADLINE_MS;
+  setStatus("Connecting to the server…");
+  while (Date.now() < deadline) {
+    try {
+      const resp = await timedFetch("/health", {});
+      if (resp.ok) return true;
+      setStatus(WAKING);
+    } catch {
+      setStatus(WAKING);
+    }
+    await sleep(5000);
+  }
+  return false;
+}
+
+document.addEventListener("DOMContentLoaded", async () => {
+  lockAll();
   if (!KEY) {
     setStatus("The demo is not configured on this server (DEMO_API_KEY is unset).");
-    for (const node of document.querySelectorAll(".step")) {
-      node.classList.add("locked");
-      node.querySelector(".go").disabled = true;
-    }
     return;
   }
   for (const name of STEP_ORDER) {
@@ -422,5 +520,9 @@ document.addEventListener("DOMContentLoaded", () => {
     stepNode(name).querySelector(".go").addEventListener("click", () => runTrial(name));
   }
   document.getElementById("restart").addEventListener("click", restart);
-  restart();
+  if (await wake()) {
+    restart();
+  } else {
+    setStatus("The demo server isn't answering right now. Please reload the page in a few minutes.");
+  }
 });
