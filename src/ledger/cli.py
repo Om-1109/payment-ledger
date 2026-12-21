@@ -1,13 +1,20 @@
-"""Admin CLI: merchants and their API keys (ADR 0004), and a ledger check.
+"""Admin CLI: merchants, their API keys (ADR 0004) and rate limits, and a ledger check.
 
     python -m ledger.cli create-merchant
     python -m ledger.cli create-key --merchant-id <uuid>
     python -m ledger.cli revoke-key --key-id <uuid>
+    python -m ledger.cli set-rate-limit --merchant-id <uuid> --burst N --refill-per-min N
+    python -m ledger.cli clear-rate-limit --merchant-id <uuid>
     python -m ledger.cli check-invariants [--merchant-id <uuid>] [--batch-size N]
 
 Reads DATABASE_URL from the environment / .env, like the app. Each command is
 one transaction. A new key is printed once, on stdout. The database only keeps
 its hash, so it can never be shown again.
+
+``set-rate-limit`` gives one merchant its own token bucket (burst, refill
+per minute), looser or stricter than the global RATE_LIMIT_* default;
+``clear-rate-limit`` puts it back on the default. Both apply from the next
+request. Only here, never through the API.
 
 ``check-invariants`` is read-only: it checks every payment (or one merchant's)
 against ``ledger.invariants`` in one REPEATABLE READ snapshot, plus the sum of
@@ -28,7 +35,9 @@ from sqlalchemy.orm import Session
 from ledger.config import Settings, get_settings
 from ledger.db.session import make_engine, make_session_factory
 from ledger.invariants import check_all
-from ledger.services import api_keys
+from ledger.models.merchant_rate_limit import MAX_BURST, MAX_REFILL_PER_MIN
+from ledger.ratelimit import BucketLimit
+from ledger.services import api_keys, rate_limits
 from ledger.services.errors import DomainError
 
 SHOW_ONCE = "Store this API key now: it is shown only once and cannot be recovered."
@@ -45,6 +54,23 @@ def _parser() -> argparse.ArgumentParser:
     create_key.add_argument("--merchant-id", type=uuid.UUID, required=True)
     revoke = commands.add_parser("revoke-key", help="revoke an API key (cannot be undone)")
     revoke.add_argument("--key-id", type=uuid.UUID, required=True)
+    set_limit = commands.add_parser(
+        "set-rate-limit", help="give a merchant its own rate limit (replaces any earlier one)"
+    )
+    set_limit.add_argument("--merchant-id", type=uuid.UUID, required=True)
+    set_limit.add_argument(
+        "--burst", type=_positive_int, required=True, help=f"bucket size, 1..{MAX_BURST}"
+    )
+    set_limit.add_argument(
+        "--refill-per-min",
+        type=_positive_int,
+        required=True,
+        help=f"tokens added per minute, 1..{MAX_REFILL_PER_MIN}",
+    )
+    clear_limit = commands.add_parser(
+        "clear-rate-limit", help="put a merchant back on the global default rate limit"
+    )
+    clear_limit.add_argument("--merchant-id", type=uuid.UUID, required=True)
     check = commands.add_parser(
         "check-invariants", help="check every payment and the ledger sum (read-only)"
     )
@@ -93,12 +119,32 @@ def _run(session: Session, args: argparse.Namespace) -> list[str]:
         case "revoke-key":
             key = api_keys.revoke_key(session, args.key_id)
             return [f"revoked {key.prefix}... (key_id {key.id}) at {key.revoked_at}"]
+        case "set-rate-limit":
+            row = rate_limits.set_rate_limit(
+                session, args.merchant_id, BucketLimit(args.burst, args.refill_per_min)
+            )
+            return [
+                f"merchant_id:    {row.merchant_id}",
+                f"burst:          {row.burst}",
+                f"refill_per_min: {row.refill_per_min}",
+                f"updated_at:     {row.updated_at}",
+            ]
+        case "clear-rate-limit":
+            if rate_limits.clear_rate_limit(session, args.merchant_id):
+                return [f"merchant {args.merchant_id} is back on the global default rate limit"]
+            return [f"merchant {args.merchant_id} had no override: already on the global default"]
         case _:  # argparse only allows the commands above
             raise AssertionError(args.command)
 
 
 def main(argv: Sequence[str] | None = None, settings: Settings | None = None) -> int:
-    args = _parser().parse_args(argv)
+    parser = _parser()
+    args = parser.parse_args(argv)
+    if args.command == "set-rate-limit":
+        try:  # the same bounds as the database's CHECKs, as an argument error (exit 2)
+            BucketLimit(args.burst, args.refill_per_min)
+        except ValueError as exc:
+            parser.error(str(exc))
     engine = make_engine((settings or get_settings()).database_url, pool_size=1, max_overflow=0)
     if args.command == "check-invariants":
         try:
@@ -117,7 +163,7 @@ def main(argv: Sequence[str] | None = None, settings: Settings | None = None) ->
         engine.dispose()
     # Printed only after COMMIT: a key is never shown unless it was saved.
     print("\n".join(lines))
-    if args.command != "revoke-key":
+    if args.command in ("create-merchant", "create-key"):
         print(SHOW_ONCE, file=sys.stderr)
     return 0
 

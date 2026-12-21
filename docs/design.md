@@ -479,7 +479,10 @@ transaction:
   auth reads it with the key, in the **same query** (a LEFT JOIN; tested:
   one SELECT per lookup), and the limiter uses it, else the global default.
   A change applies from the next request whose auth lookup starts after it
-  commits. Setting it: a CLI command, **planned** (step 6.4).
+  commits. Set by an operator only, never through the API: `python -m
+  ledger.cli set-rate-limit --merchant-id … --burst N --refill-per-min N`
+  (one upsert; tested with two concurrent sets) and `clear-rate-limit`.
+  Both refuse customer accounts and unknown ids.
 - **Atomic:** read, refill, take and write run as one Lua script, so parallel
   requests can't spend the same token. Tested: 100 threads against a
   20-token bucket get 20 through; a naive GET-then-SET version let all 100
