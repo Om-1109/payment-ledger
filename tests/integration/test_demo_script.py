@@ -18,6 +18,7 @@ import pytest
 from sqlalchemy import Engine
 
 from tests.integration.conftest import create_merchant
+from tests.integration.flaky_proxy import DropRule, flaky_proxy
 from tests.integration.live_server import serve
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "demo.sh"
@@ -96,3 +97,47 @@ def test_the_demo_needs_both_settings() -> None:
     done = bash(env, 30)
     assert done.returncode != 0
     assert "set BASE_URL" in done.stderr
+
+
+def test_a_lost_answer_is_retried_with_the_same_key_and_charges_once(
+    database_url: str, engine: Engine
+) -> None:
+    """What a live deploy did: the capture reached the server, the server
+    captured, and the answer was lost (twice here). The script must retry
+    with the SAME Idempotency-Key and get the stored answer replayed. With a
+    new key the retry would be a second capture: 409 invalid_transition, and
+    the script would fail."""
+    merchant = create_merchant(engine)
+    rule = DropRule(match="/capture", times=2, forward=True)
+    with serve(database_url, pool_size=2) as url, flaky_proxy(url, rule) as proxy_url:
+        out = run_demo(proxy_url, merchant.api_key, jq=False)
+
+    assert rule.dropped == 2  # the proxy really did lose two answers
+    assert "no answer (" in out
+    assert "retrying in 1s (same request, same key)" in out
+    assert "retrying in 2s (same request, same key)" in out
+    assert "captured: Rs 500.00 moved" in out
+    assert "still 4 entries" in out  # captured once, not three times
+    assert out.rstrip().endswith("All checks passed.")
+
+
+def test_no_answer_at_all_fails_without_showing_a_stale_response(
+    database_url: str, engine: Engine
+) -> None:
+    """Every capture attempt gets no answer: the script gives up after its
+    backoff (1+2+4+8 s) and says there was no response, instead of printing
+    the previous step's body as "HTTP 000"."""
+    merchant = create_merchant(engine)
+    rule = DropRule(match="/capture", times=1_000, forward=False)
+    with serve(database_url, pool_size=2) as url, flaky_proxy(url, rule) as proxy_url:
+        env = {**os.environ, "BASE_URL": proxy_url, "DEMO_KEY": merchant.api_key, "DEMO_JQ": "0"}
+        done = bash(env, 90)
+
+    assert done.returncode == 1
+    assert rule.dropped == 5  # the first try + 4 retries
+    assert "FAILED: no answer from POST /v1/payments/" in done.stderr
+    assert "after 5 tries" in done.stderr
+    assert "no response was received for this request" in done.stderr
+    assert "last response" not in done.stderr
+    assert "000" not in done.stderr
+    assert "authorized" not in done.stderr  # step 2's body: the stale response

@@ -31,9 +31,16 @@ if [[ -t 1 ]]; then BOLD=$'\033[1m' RED=$'\033[31m' GREEN=$'\033[32m' OFF=$'\033
 
 step() { printf '\n%s== %s%s\n' "$BOLD" "$*" "$OFF"; }
 say() { printf '   %s\n' "$*"; }
+# STATUS is empty when the last request got no HTTP answer at all (api()
+# resets it before each attempt), so a stale body is never shown as if it
+# were this request's.
 fail() {
   printf '\n%sFAILED: %s%s\n' "$RED" "$*" "$OFF" >&2
-  printf '   last response (HTTP %s): %s\n' "${STATUS:-?}" "${BODY:-}" >&2
+  if [[ -n ${STATUS:-} ]]; then
+    printf '   last response (HTTP %s): %s\n' "$STATUS" "${BODY:-}" >&2
+  else
+    printf '   no response was received for this request\n' >&2
+  fi
   exit 1
 }
 
@@ -88,23 +95,42 @@ entries() {
 # ------------------------------------------------------------------ HTTP
 
 # api METHOD PATH [JSON_BODY] [IDEMPOTENCY_KEY]
-# Sets STATUS, BODY and REPLAYED. A 429 is waited out (Retry-After) and the
-# same request is sent again with the SAME key, so a retry can never do the
-# work twice. A 429 never claims the key (it is refused before the handler).
+# Sets STATUS, BODY and REPLAYED for the answer.
+#
+# Two things are retried, both with the SAME request and the SAME
+# Idempotency-Key, so a retry can never do the work twice:
+# - 429: wait Retry-After (a 429 never claims the key: refused before the handler);
+# - no HTTP answer (connection dropped, TLS cut, timeout; e.g. during a
+#   deploy): back off 1, 2, 4, 8 s. The server may have done the work and
+#   lost only the answer; the same key then gets that answer replayed.
+NET_BACKOFF=(1 2 4 8)
 api() {
-  local method=$1 path=$2 data=${3:-} key=${4:-} tries=0
+  local method=$1 path=$2 data=${3:-} key=${4:-} limited=0 dropped=0 rc wait
   local args=(-sS --max-time 90 -X "$method" -H "Authorization: Bearer $DEMO_KEY"
     -D "$TMP/headers" -o "$TMP/body" -w '%{http_code}')
   [[ -n $data ]] && args+=(-H 'Content-Type: application/json' --data-raw "$data")
   [[ -n $key ]] && args+=(-H "Idempotency-Key: $key")
   while :; do
-    STATUS=$(curl "${args[@]}" "$BASE_URL$path") || fail "no answer from $BASE_URL$path"
+    STATUS="" BODY="" REPLAYED=""
+    rm -f "$TMP/headers" "$TMP/body"
+    rc=0
+    curl "${args[@]}" "$BASE_URL$path" >"$TMP/status" 2>"$TMP/curl-error" || rc=$?
+    if ((rc != 0)); then
+      if ((dropped >= ${#NET_BACKOFF[@]})); then
+        fail "no answer from $method $path after $((dropped + 1)) tries ($(tr -d '\n' <"$TMP/curl-error"))"
+      fi
+      wait=${NET_BACKOFF[dropped]}
+      dropped=$((dropped + 1))
+      say "no answer ($(tr -d '\n' <"$TMP/curl-error")); retrying in ${wait}s (same request, same key)"
+      sleep "$wait"
+      continue
+    fi
+    STATUS=$(cat "$TMP/status")
     BODY=$(cat "$TMP/body")
     REPLAYED=$(tr -d '\r' <"$TMP/headers" | awk -F': *' 'tolower($1)=="idempotent-replayed"{print $2}')
     if [[ $STATUS != 429 ]]; then return 0; fi
-    tries=$((tries + 1))
-    ((tries <= 10)) || fail "still rate limited after $tries tries"
-    local wait
+    limited=$((limited + 1))
+    ((limited <= 10)) || fail "still rate limited after $limited tries"
     wait=$(tr -d '\r' <"$TMP/headers" | awk -F': *' 'tolower($1)=="retry-after"{print $2}')
     [[ $wait =~ ^[0-9]+$ ]] || wait=10
     say "busy: the demo's shared rate limit is used up; retrying in ${wait}s (same request, same key)"
